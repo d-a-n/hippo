@@ -1,0 +1,20 @@
+{
+  "name": "hippo",
+  "owner": {
+    "name": "Dan"
+  },
+  "metadata": {
+    "description": "Hippo plugins for Grok Build / Cursor — long-term agent memory on RelateDB."
+  },
+  "plugins": [
+    {
+      "name": "hippo",
+      "source": "plugins/cursor",
+      "description": "Long-term memory across sessions — recall, record, and session hooks for Hippo.",
+      "version": "0.1.0",
+      "logo": "plugins/cursor/assets/logo.png",
+      "category": "Productivity",
+      "keywords": ["memory", "mcp", "hooks", "hippo", "relatedb"]
+    }
+  ]
+}

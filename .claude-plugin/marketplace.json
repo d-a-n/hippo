@@ -1,0 +1,21 @@
+{
+  "name": "hippo",
+  "owner": {
+    "name": "Dan",
+    "url": "https://github.com/d-a-n"
+  },
+  "description": "Hippo plugins: long-term agent memory (Markdown vault on RelateDB) for coding agents.",
+  "plugins": [
+    {
+      "name": "hippo",
+      "description": "Long-term memory across sessions — recall decisions, gotchas, standards; capture coding sessions.",
+      "version": "0.1.0",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/d-a-n/hippo.git",
+        "path": "plugins/claude-code",
+        "ref": "main"
+      }
+    }
+  ]
+}

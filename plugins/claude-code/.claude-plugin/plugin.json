@@ -1,0 +1,28 @@
+{
+  "name": "hippo",
+  "displayName": "Hippo",
+  "version": "0.1.0",
+  "description": "Long-term agent memory on RelateDB. Session briefs, episode capture, and MCP tools (recall, decisions, gotchas, standards, dream). Requires the hippo binary and a running daemon (default http://127.0.0.1:8765). No telemetry.",
+  "author": {
+    "name": "Dan",
+    "url": "https://github.com/d-a-n"
+  },
+  "homepage": "https://github.com/d-a-n/hippo",
+  "repository": "https://github.com/d-a-n/hippo",
+  "license": "Apache-2.0",
+  "keywords": ["memory", "mcp", "hooks", "hippo", "relatedb"],
+  "userConfig": {
+    "server_url": {
+      "type": "string",
+      "title": "Hippo server URL",
+      "description": "Base URL of the hippo daemon. Leave empty for http://127.0.0.1:8765.",
+      "default": ""
+    },
+    "hippo_bin": {
+      "type": "string",
+      "title": "hippo executable",
+      "description": "Absolute path to the hippo binary when it is not on PATH. Relative paths are ignored.",
+      "default": "hippo"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "hippo": {
+      "command": "${HIPPO_BIN}",
+      "args": ["mcp-bridge", "--url", "${HIPPO_URL}"]
+    }
+  }
+}

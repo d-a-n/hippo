@@ -1,0 +1,30 @@
+{
+  "name": "hippo",
+  "version": "0.1.0",
+  "description": "Long-term agent memory on RelateDB for Grok Build / Cursor. Session hooks, MCP tools, and routing skills. Requires the hippo binary and daemon (default http://127.0.0.1:8765).",
+  "author": {
+    "name": "Dan"
+  },
+  "homepage": "https://github.com/d-a-n/hippo",
+  "repository": "https://github.com/d-a-n/hippo",
+  "license": "Apache-2.0",
+  "keywords": ["memory", "mcp", "hooks", "hippo", "relatedb"],
+  "logo": "assets/logo.png",
+  "variables": {
+    "type": "object",
+    "properties": {
+      "HIPPO_URL": {
+        "type": "string",
+        "title": "Hippo server URL",
+        "description": "Base URL of the hippo daemon (no trailing slash).",
+        "default": "http://127.0.0.1:8765"
+      },
+      "HIPPO_BIN": {
+        "type": "string",
+        "title": "hippo executable",
+        "description": "Absolute path to hippo when it is not on PATH.",
+        "default": "hippo"
+      }
+    }
+  }
+}

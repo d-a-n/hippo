@@ -58,13 +58,26 @@ cargo build --release
 ./target/release/hippo eval --compare evals/baseline.json
 ```
 
-Wire an agent in one command:
+## Agent plugins
+
+Hippo ships marketplace plugins (same idea as [ai-memory](https://github.com/akitaonrails/ai-memory)): hooks + MCP + routing skills. Install the binary and start `hippo serve` first.
+
+### Claude Code
 
 ```bash
-./target/release/hippo install-agent cursor
-# or: claude-code | opencode | omi
+claude plugin marketplace add d-a-n/hippo
+claude plugin install hippo@hippo
 ```
 
+### Grok Build / Cursor
+
+Add this repo as a plugin marketplace (`.cursor-plugin/marketplace.json`), install **hippo**, or:
+
+```bash
+hippo install-agent cursor --apply
+```
+
+See [`plugins/README.md`](plugins/README.md) for layout and options.
 ## How it works
 
 ```text

@@ -1,0 +1,66 @@
+#!/bin/sh
+# Hippo plugin hook launcher for Grok Build / Cursor.
+# Usage: hippo-hook <agent> <event>
+agent="${1:-}"
+event="${2:-}"
+
+reply_without_binary() {
+    cat >/dev/null
+    if [ "$event" = "session-start" ]; then
+        printf '%s\n' '{"additional_context":"hippo: binary not found — session not captured. Install hippo and run `hippo serve`: https://github.com/d-a-n/hippo"}'
+    else
+        printf '{}\n'
+    fi
+    exit 0
+}
+
+if [ -z "$agent" ] || [ -z "$event" ]; then
+    cat >/dev/null
+    printf '{}\n'
+    exit 0
+fi
+
+# Resolve script dir so we can run even when cwd is the workspace
+ROOT="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
+
+url="${HIPPO_URL:-}"
+bin="${HIPPO_BIN:-}"
+
+case "$bin" in
+    /* | [A-Za-z]:[\\/]*) ;;
+    *) bin="" ;;
+esac
+
+if [ -z "$bin" ]; then
+    if command -v hippo >/dev/null 2>&1; then
+        bin=$(command -v hippo)
+    else
+        for candidate in \
+            "${HOME:-}/.local/bin/hippo" \
+            "${HOME:-}/.cargo/bin/hippo" \
+            /opt/homebrew/bin/hippo \
+            /usr/local/bin/hippo \
+            /home/linuxbrew/.linuxbrew/bin/hippo \
+            /usr/bin/hippo; do
+            if [ -x "$candidate" ]; then
+                bin="$candidate"
+                break
+            fi
+        done
+    fi
+fi
+
+if [ -z "$bin" ] || [ ! -x "$bin" ]; then
+    reply_without_binary
+fi
+
+set -- hook run --agent "$agent" --event "$event"
+if [ -n "$url" ]; then
+    set -- "$@" --url "$url"
+fi
+
+HIPPO_HOOK_ORIGIN="${agent}-plugin"
+export HIPPO_HOOK_ORIGIN
+# Prefer plugin-relative cwd so relative paths in hooks.json resolve
+cd "$ROOT" || true
+exec "$bin" "$@"

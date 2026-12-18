@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "./scripts/hippo-hook cursor session-start"
+      }
+    ],
+    "sessionEnd": [
+      {
+        "command": "./scripts/hippo-hook cursor session-end"
+      }
+    ]
+  }
+}
