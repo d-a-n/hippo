@@ -180,6 +180,14 @@ cargo test --workspace
 cargo test -p memory-eval --test offline_eval
 ```
 
+Enable the pre-commit hook (fmt check, clippy, workspace tests) once per clone:
+
+```bash
+./scripts/install-git-hooks
+```
+
+Skip a single commit with `SKIP_PRECOMMIT=1` or `git commit --no-verify`.
+
 Regenerate API / MCP / CLI / config docs after contract changes:
 
 ```bash
@@ -190,7 +198,7 @@ mkdocs serve   # http://127.0.0.1:8000
 
 See [AGENTS.md](AGENTS.md) for which hand-written pages to update.
 
-**CI** runs fmt, clippy, tests, offline eval, a release build, and `mkdocs build --strict` on every PR (no publish).
+**CI** runs lint/test, a release build, and `mkdocs build --strict` in parallel on every PR (no publish).
 
 **Releases** bump versions from conventional commits on `main`, attach multi-arch `hippo` binaries to GitHub Releases, and refresh [`Formula/hippo.rb`](Formula/hippo.rb) for Homebrew.
 
