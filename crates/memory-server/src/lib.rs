@@ -1,8 +1,12 @@
 //! REST + MCP + hooks server for Hippo.
 
+pub mod api;
+pub mod catalogue;
+pub mod docs;
 pub mod mcp;
 pub mod ops;
 
+use api::{CypherBody, ProjectLimitQuery, SessionStartBody, SyncBody, TimelineParams};
 use axum::{
     extract::{Path, Query, Request, State},
     http::{header, StatusCode},
@@ -11,7 +15,6 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use chrono::{DateTime, Utc};
 use memory_core::{
     DreamReport, DreamRequest, EpisodeInput, Error, MemoryWrite, NodeLabel, RecallQuery, Result,
     TimelineQuery,
@@ -19,7 +22,6 @@ use memory_core::{
 use memory_dream::{ActivityClock, DreamCancel, DreamEngine};
 use memory_llm::LlmClient;
 use memory_store::VaultCoordinator;
-use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
@@ -96,41 +98,6 @@ impl IntoResponse for ApiError {
 
 type ApiResult<T> = std::result::Result<Json<T>, ApiError>;
 
-// ---------------------------------------------------------------- query types
-
-#[derive(Debug, Deserialize)]
-struct ProjectLimit {
-    project: Option<String>,
-    limit: Option<usize>,
-}
-
-#[derive(Debug, Deserialize)]
-struct TimelineParams {
-    since: Option<DateTime<Utc>>,
-    until: Option<DateTime<Utc>>,
-    project: Option<String>,
-    limit: Option<usize>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CypherBody {
-    statement: String,
-    #[serde(default)]
-    parameters: serde_json::Map<String, Value>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct SessionStartBody {
-    #[serde(default)]
-    project: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct SyncBody {
-    #[serde(default)]
-    message: Option<String>,
-}
-
 // ---------------------------------------------------------------- handlers
 
 async fn healthz() -> Json<Value> {
@@ -160,7 +127,7 @@ async fn post_recall(
 
 async fn get_decisions(
     State(s): State<AppState>,
-    Query(p): Query<ProjectLimit>,
+    Query(p): Query<ProjectLimitQuery>,
 ) -> ApiResult<Vec<memory_core::RecallHit>> {
     Ok(Json(
         s.list_label(NodeLabel::Decision, p.project, p.limit.unwrap_or(20))
@@ -170,7 +137,7 @@ async fn get_decisions(
 
 async fn get_gotchas(
     State(s): State<AppState>,
-    Query(p): Query<ProjectLimit>,
+    Query(p): Query<ProjectLimitQuery>,
 ) -> ApiResult<Vec<memory_core::RecallHit>> {
     Ok(Json(
         s.list_label(NodeLabel::Gotcha, p.project, p.limit.unwrap_or(50))
@@ -180,7 +147,7 @@ async fn get_gotchas(
 
 async fn get_standards(
     State(s): State<AppState>,
-    Query(p): Query<ProjectLimit>,
+    Query(p): Query<ProjectLimitQuery>,
 ) -> ApiResult<Vec<memory_core::RecallHit>> {
     Ok(Json(
         s.list_label(NodeLabel::Standard, p.project, p.limit.unwrap_or(50))
@@ -283,6 +250,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 // ---------------------------------------------------------------- router
 
+/// HTTP router. Routes mirror [`catalogue::operations`]; keep both in sync when adding endpoints.
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/status", get(status))

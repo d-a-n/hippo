@@ -24,6 +24,7 @@ chrono = { workspace = true }
 parking_lot = { workspace = true }
 http = { workspace = true }
 bytes = { workspace = true }
+schemars = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -1,0 +1,71 @@
+# Usage guide
+
+Day-to-day CLI workflows once Hippo is installed. Full flag reference: [CLI](../reference/cli.md).
+
+## Init and serve
+
+```bash
+hippo init ./memory-vault
+hippo serve --vault ./memory-vault
+# or: hippo serve --bind 127.0.0.1:8765
+```
+
+`hippo status` and `hippo doctor` inspect the vault, config, and LLM wiring without starting a long-lived process.
+
+## Configuration
+
+```bash
+cp hippo.example.toml hippo.toml
+```
+
+Or pass `--config /path/to/hippo.toml` / `HIPPO_CONFIG`. Common env overrides: `HIPPO_VAULT`, `HIPPO_BIND`, `HIPPO_AUTH_TOKEN`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`. See [Configuration](../reference/config.md).
+
+## Record and recall
+
+Prefer MCP tools from an agent, or call REST while the daemon runs:
+
+```bash
+# recall
+curl -s -X POST http://127.0.0.1:8765/api/v1/recall \
+  -H 'content-type: application/json' \
+  -d '{"query":"auth token","project":"hippo","k":8}'
+
+# list decisions
+curl -s 'http://127.0.0.1:8765/api/v1/decisions?project=hippo&limit=20'
+```
+
+Without the daemon, you can still run local vault ops:
+
+```bash
+hippo hook session-start --project hippo --vault ./memory-vault
+hippo dream --vault ./memory-vault --dry-run
+hippo sync --vault ./memory-vault --message "checkpoint"
+```
+
+## Dream and sync
+
+```bash
+hippo dream --dry-run
+hippo dream --max-clusters 4
+hippo sync --message "after dream"
+```
+
+Enable `[git]` in config before expecting remote push. Dreaming with `auto_git_commit` commits after a successful pass when git is enabled.
+
+## Agent plugins
+
+```bash
+hippo install-agent cursor --apply
+hippo install-agent opencode --apply
+# marketplace installers: see plugins/README.md
+```
+
+Plugins expect `hippo serve` (or `hippo mcp-bridge` pointing at it). Details: [Integration](integration.md).
+
+## Offline eval
+
+```bash
+hippo eval --compare evals/baseline.json
+```
+
+CI runs the same offline harness. Use it as a regression gate when changing retrieval or vault templates.

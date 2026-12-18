@@ -9,3 +9,5 @@ hippo.toml
 memory-vault/
 *.swp
 Cargo.lock.bak
+/site/
+.cache/

@@ -1,0 +1,1618 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Hippo API",
+    "version": "0.1.0",
+    "description": "REST and Streamable HTTP MCP for Hippo long-term agent memory."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8765",
+      "description": "Local daemon"
+    }
+  ],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "healthz",
+        "summary": "Liveness probe",
+        "description": "Returns `{ \"ok\": true }` without auth.",
+        "tags": [
+          "system"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/status": {
+      "get": {
+        "operationId": "status",
+        "summary": "Vault and LLM status",
+        "description": "Node counts, vault path, and whether chat / embeddings / dreaming are configured.",
+        "tags": [
+          "system"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/episodes": {
+      "post": {
+        "operationId": "ingest_episode",
+        "summary": "Ingest an episode",
+        "description": "Store a raw episode (session transcript, summary, chat thread). Idempotent on `idempotency_key`.",
+        "tags": [
+          "write"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodeResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EpisodeInput"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/memories": {
+      "post": {
+        "operationId": "record_memory",
+        "summary": "Record a memory",
+        "description": "Record a Decision, Architecture, Gotcha, Standard or Fact. Use `supersedes` to replace an older memory.",
+        "tags": [
+          "write"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NameResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryWrite"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/recall": {
+      "post": {
+        "operationId": "recall",
+        "summary": "Hybrid recall",
+        "description": "Hybrid (full-text + vector) recall over decisions, architecture, gotchas, standards and facts.",
+        "tags": [
+          "read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecallResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecallQuery"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/decisions": {
+      "get": {
+        "operationId": "list_decisions",
+        "summary": "List decisions",
+        "description": "List active decisions, newest first.",
+        "tags": [
+          "read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecallHitList"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Project slug.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Maximum rows to return.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint",
+              "minimum": 0,
+              "default": null
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/gotchas": {
+      "get": {
+        "operationId": "list_gotchas",
+        "summary": "List gotchas",
+        "description": "Known pitfalls (symptom, root cause, fix).",
+        "tags": [
+          "read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecallHitList"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Project slug.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Maximum rows to return.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint",
+              "minimum": 0,
+              "default": null
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/standards": {
+      "get": {
+        "operationId": "list_standards",
+        "summary": "List standards",
+        "description": "Team standards and conventions that must be followed.",
+        "tags": [
+          "read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecallHitList"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Project slug.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Maximum rows to return.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint",
+              "minimum": 0,
+              "default": null
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/timeline": {
+      "get": {
+        "operationId": "timeline",
+        "summary": "Timeline",
+        "description": "Chronological episodes, decisions, gotchas and architecture changes.",
+        "tags": [
+          "read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimelineItemList"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Inclusive start of the window (UTC). Defaults to 30 days ago when omitted.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time",
+              "default": null
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Optional inclusive end of the window (UTC).",
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time",
+              "default": null
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Restrict to a project slug.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Maximum items to return.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint",
+              "minimum": 0,
+              "default": null
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{project}/architecture": {
+      "get": {
+        "operationId": "architecture",
+        "summary": "Architecture notes",
+        "description": "Active architecture notes for a project.",
+        "tags": [
+          "read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecallHitList"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "description": "Project slug (required).",
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/query/cypher": {
+      "post": {
+        "operationId": "cypher_read",
+        "summary": "Read-only Cypher",
+        "description": "Run a read-only Cypher query against the memory graph.",
+        "tags": [
+          "read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CypherBody"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/dream": {
+      "post": {
+        "operationId": "dream",
+        "summary": "Dream / consolidate",
+        "description": "Run a consolidation (dream) pass. Use `dry_run` to preview.",
+        "tags": [
+          "ops"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DreamReport"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DreamRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/sync": {
+      "post": {
+        "operationId": "sync",
+        "summary": "Sync vault",
+        "description": "Checkpoint the vault and sync with the git remote.",
+        "tags": [
+          "ops"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncBody"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/hooks/session-start": {
+      "post": {
+        "operationId": "session_start",
+        "summary": "Session start hook",
+        "description": "Emit a session brief (standards, recent decisions, gotchas) for a project.",
+        "tags": [
+          "hooks"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionBrief"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionStartBody"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/hooks/session-end": {
+      "post": {
+        "operationId": "session_end",
+        "summary": "Session end hook",
+        "description": "Ingest a session episode from a loose JSON body (defaults fill `idempotency_key` and `source`).",
+        "tags": [
+          "hooks"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EpisodeInput"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/mcp": {
+      "post": {
+        "operationId": "mcp",
+        "summary": "MCP Streamable HTTP",
+        "description": "JSON-RPC 2.0 MCP endpoint (`initialize`, `ping`, `tools/list`, `tools/call`).",
+        "tags": [
+          "mcp"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON-RPC response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Optional. Required when `server.auth_token` is set."
+      }
+    },
+    "schemas": {
+      "HealthResponse": {
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "description": "Always `true` when the process is up.",
+            "type": "boolean"
+          }
+        },
+        "description": "Health check response.",
+        "type": "object"
+      },
+      "StatusResponse": {
+        "required": [
+          "version",
+          "vault_path",
+          "node_counts",
+          "llm_configured",
+          "embedder_configured",
+          "dream_enabled"
+        ],
+        "properties": {
+          "version": {
+            "description": "Hippo package version.",
+            "type": "string"
+          },
+          "vault_path": {
+            "description": "Absolute vault path.",
+            "type": "string"
+          },
+          "node_counts": {
+            "description": "Counts of nodes by label.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "llm_configured": {
+            "description": "Whether a chat LLM is configured.",
+            "type": "boolean"
+          },
+          "embedder_configured": {
+            "description": "Whether an embedder is configured.",
+            "type": "boolean"
+          },
+          "dream_enabled": {
+            "description": "Whether background dreaming is enabled.",
+            "type": "boolean"
+          }
+        },
+        "description": "Daemon / vault status.",
+        "type": "object"
+      },
+      "EpisodeSource": {
+        "description": "Where an episode originated.",
+        "type": "string",
+        "enum": [
+          "coding_agent",
+          "slack",
+          "manual"
+        ]
+      },
+      "EpisodeInput": {
+        "properties": {
+          "idempotency_key": {
+            "description": "Client-chosen key; repeats return the same episode without double-writing.",
+            "type": "string"
+          },
+          "source": {
+            "description": "Origin of the episode.",
+            "$ref": "#/$defs/EpisodeSource"
+          },
+          "body": {
+            "description": "Full transcript or note body.",
+            "type": "string"
+          },
+          "summary": {
+            "description": "Optional short summary.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "agent": {
+            "description": "Coding-agent identifier when `source` is `coding_agent`.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "channel": {
+            "description": "Slack channel name or id.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "thread_ts": {
+            "description": "Slack thread timestamp.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "permalink": {
+            "description": "Permalink back to the source message or session.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "author": {
+            "description": "Human author when known.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "project": {
+            "description": "Project slug this episode belongs to.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "mentions": {
+            "description": "Mentioned person slugs.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "topics": {
+            "description": "Topic slugs to attach.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "started_at": {
+            "description": "Episode start time (UTC).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "default": null
+          },
+          "ended_at": {
+            "description": "Episode end time (UTC).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "default": null
+          },
+          "extract_now": {
+            "description": "When true, attempt immediate extraction into memories.",
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "source",
+          "body"
+        ],
+        "description": "Ingest a raw episode (session transcript, Slack thread, or manual note).\nIdempotent on `idempotency_key`.",
+        "type": "object"
+      },
+      "EpisodeResponse": {
+        "required": [
+          "episode"
+        ],
+        "properties": {
+          "episode": {
+            "description": "Episode node name.",
+            "type": "string"
+          }
+        },
+        "description": "Episode ingest acknowledgement.",
+        "type": "object"
+      },
+      "NodeLabel": {
+        "description": "Graph node label used throughout the vault.",
+        "type": "string",
+        "enum": [
+          "person",
+          "project",
+          "topic",
+          "decision",
+          "architecture",
+          "gotcha",
+          "standard",
+          "fact",
+          "episode"
+        ]
+      },
+      "PersonRef": {
+        "description": "Reference to a person on a decision.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Person slug or display name.",
+            "type": "string"
+          },
+          "role": {
+            "description": "Optional role (e.g. author, reviewer).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "MemoryStatus": {
+        "description": "Lifecycle status of a distilled memory.",
+        "type": "string",
+        "enum": [
+          "active",
+          "superseded",
+          "reverted"
+        ]
+      },
+      "MemoryWrite": {
+        "properties": {
+          "label": {
+            "description": "Memory kind (`decision`, `architecture`, `gotcha`, `standard`, or `fact`).",
+            "$ref": "#/$defs/NodeLabel"
+          },
+          "name": {
+            "description": "Stable slug / name for the node.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Human-readable title.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "body": {
+            "description": "Primary markdown body.",
+            "type": "string",
+            "default": ""
+          },
+          "sections": {
+            "description": "Named markdown sections (grounds, symptom, fix, …).",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {}
+          },
+          "properties": {
+            "description": "Extra JSON properties stored on the node.",
+            "type": "object",
+            "additionalProperties": true,
+            "default": {}
+          },
+          "project": {
+            "description": "Project slug.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "topics": {
+            "description": "Topic slugs.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "decided_by": {
+            "description": "People who decided / authored this memory.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PersonRef"
+            },
+            "default": []
+          },
+          "from_episode": {
+            "description": "Episode this memory was distilled from.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "supersedes": {
+            "description": "Name of an older memory this one replaces.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "supersede_reason": {
+            "description": "Why the older memory was superseded.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "slot": {
+            "description": "Optional slot key for mutually exclusive architecture notes.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "pinned": {
+            "description": "Pin so retrieval boosts this memory.",
+            "type": "boolean",
+            "default": false
+          },
+          "status": {
+            "description": "Explicit status override.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MemoryStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "valid_from": {
+            "description": "Bi-temporal valid-from timestamp.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "default": null
+          },
+          "embedding": {
+            "description": "Optional precomputed embedding vector.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "default": null
+          }
+        },
+        "required": [
+          "label",
+          "name"
+        ],
+        "description": "Create or update a distilled memory node.",
+        "type": "object"
+      },
+      "NameResponse": {
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "description": "Created or updated node name.",
+            "type": "string"
+          }
+        },
+        "description": "Name-only write acknowledgement.",
+        "type": "object"
+      },
+      "RecallQuery": {
+        "properties": {
+          "query": {
+            "description": "Natural-language question or search string.",
+            "type": "string"
+          },
+          "k": {
+            "description": "Maximum hits to return.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 8
+          },
+          "project": {
+            "description": "Restrict results to a project slug.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "labels": {
+            "description": "Restrict to these labels (empty = all memory labels).",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/NodeLabel"
+            },
+            "default": []
+          },
+          "as_of": {
+            "description": "Time-travel: evaluate the graph as of this UTC timestamp.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "default": null
+          },
+          "include_superseded": {
+            "description": "Include superseded memories in results.",
+            "type": "boolean",
+            "default": false
+          },
+          "answer": {
+            "description": "Synthesize a natural-language answer with the chat model.",
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "description": "Hybrid recall query (BM25 + vector, fused with WRRF).",
+        "type": "object"
+      },
+      "RecallHit": {
+        "description": "One hit from hybrid recall or a list endpoint.",
+        "type": "object",
+        "properties": {
+          "label": {
+            "description": "Node label string.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Node name / slug.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Display title when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "body": {
+            "description": "Body excerpt or full body.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "score": {
+            "description": "Combined retrieval score.",
+            "type": "number",
+            "format": "double"
+          },
+          "status": {
+            "description": "Memory status when applicable.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_at": {
+            "description": "When the decision was recorded.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "grounds": {
+            "description": "Decision grounds section when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_by": {
+            "description": "People attached to the memory.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "project": {
+            "description": "Project slug.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "episode": {
+            "description": "Source episode name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "permalink": {
+            "description": "Source permalink.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "superseded": {
+            "description": "True when this hit is superseded.",
+            "type": "boolean",
+            "default": false
+          },
+          "score_details": {
+            "description": "Per-signal score breakdown.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "number",
+              "format": "double"
+            },
+            "default": {}
+          }
+        },
+        "required": [
+          "label",
+          "name",
+          "score",
+          "decided_by"
+        ]
+      },
+      "RecallResponse": {
+        "properties": {
+          "hits": {
+            "description": "Ranked hits.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/RecallHit"
+            }
+          },
+          "answer": {
+            "description": "Optional synthesized answer when `answer` was true.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "elapsed_ms": {
+            "description": "Server-side elapsed time in milliseconds.",
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "required": [
+          "hits",
+          "elapsed_ms"
+        ],
+        "description": "Hybrid recall response.",
+        "type": "object"
+      },
+      "ProjectLimitQuery": {
+        "properties": {
+          "project": {
+            "description": "Project slug.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "limit": {
+            "description": "Maximum rows to return.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0,
+            "default": null
+          }
+        },
+        "type": "object",
+        "description": "Filter a label list by optional project and limit."
+      },
+      "RecallHitList": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/RecallHit"
+        }
+      },
+      "TimelineParams": {
+        "properties": {
+          "since": {
+            "description": "Inclusive start of the window (UTC). Defaults to 30 days ago when omitted.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "default": null
+          },
+          "until": {
+            "description": "Optional inclusive end of the window (UTC).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "default": null
+          },
+          "project": {
+            "description": "Restrict to a project slug.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "limit": {
+            "description": "Maximum items to return.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0,
+            "default": null
+          }
+        },
+        "type": "object",
+        "description": "Timeline query with optional window start (defaults to ~30 days ago)."
+      },
+      "TimelineItem": {
+        "description": "One timeline row.",
+        "type": "object",
+        "properties": {
+          "label": {
+            "description": "Node label.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Node name.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Display title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "description": "Event timestamp.",
+            "type": "string",
+            "format": "date-time"
+          },
+          "project": {
+            "description": "Project slug.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "description": "Short summary when available.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "name",
+          "at"
+        ]
+      },
+      "TimelineItemList": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/TimelineItem"
+        }
+      },
+      "ArchitectureQuery": {
+        "required": [
+          "project"
+        ],
+        "properties": {
+          "project": {
+            "description": "Project slug (required).",
+            "type": "string"
+          }
+        },
+        "description": "Architecture notes for one project.",
+        "type": "object"
+      },
+      "CypherBody": {
+        "required": [
+          "statement"
+        ],
+        "properties": {
+          "statement": {
+            "description": "Cypher statement (read-only).",
+            "type": "string"
+          },
+          "parameters": {
+            "description": "Named parameters for the statement.",
+            "type": "object",
+            "additionalProperties": true,
+            "default": {}
+          }
+        },
+        "description": "Read-only Cypher query.",
+        "type": "object"
+      },
+      "DreamRequest": {
+        "properties": {
+          "dry_run": {
+            "description": "Preview changes without writing.",
+            "type": "boolean",
+            "default": false
+          },
+          "max_clusters": {
+            "description": "Cap how many clusters this pass considers.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0,
+            "default": null
+          }
+        },
+        "type": "object",
+        "description": "Run a dream / consolidation pass."
+      },
+      "DreamReport": {
+        "required": [
+          "dry_run",
+          "episodes_distilled",
+          "clusters_considered",
+          "merges",
+          "supersessions",
+          "links_created",
+          "episodes_compacted",
+          "cancelled",
+          "notes",
+          "elapsed_ms"
+        ],
+        "properties": {
+          "dry_run": {
+            "description": "Whether this was a dry run.",
+            "type": "boolean"
+          },
+          "episodes_distilled": {
+            "description": "Episodes distilled into memories.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "clusters_considered": {
+            "description": "Clusters examined.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "merges": {
+            "description": "Memories merged.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "supersessions": {
+            "description": "Memories superseded.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "links_created": {
+            "description": "Graph links created.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "episodes_compacted": {
+            "description": "Old episodes compacted.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "cancelled": {
+            "description": "True if cancelled mid-pass.",
+            "type": "boolean"
+          },
+          "notes": {
+            "description": "Human-readable notes from the pass.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "elapsed_ms": {
+            "description": "Elapsed milliseconds.",
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "description": "Result of a dream pass.",
+        "type": "object"
+      },
+      "SyncBody": {
+        "properties": {
+          "message": {
+            "description": "Optional commit message.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "type": "object",
+        "description": "Vault sync / git checkpoint body."
+      },
+      "SessionStartBody": {
+        "properties": {
+          "project": {
+            "description": "Project slug to brief on.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "type": "object",
+        "description": "Session-start hook body."
+      },
+      "SessionBrief": {
+        "properties": {
+          "project": {
+            "description": "Project the brief was scoped to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "standards": {
+            "description": "Active standards for the project.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/RecallHit"
+            }
+          },
+          "recent_decisions": {
+            "description": "Recent decisions.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/RecallHit"
+            }
+          },
+          "gotchas": {
+            "description": "Known gotchas.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/RecallHit"
+            }
+          },
+          "truncated": {
+            "description": "True when the brief was truncated to the configured char budget.",
+            "type": "boolean"
+          },
+          "chars": {
+            "description": "Character count of the rendered brief.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "standards",
+          "recent_decisions",
+          "gotchas",
+          "truncated",
+          "chars"
+        ],
+        "description": "Session-start brief injected into coding agents.",
+        "type": "object"
+      }
+    }
+  }
+}

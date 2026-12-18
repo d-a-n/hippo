@@ -1,26 +1,37 @@
 use crate::{Error, Result};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// Top-level Hippo configuration (`hippo.toml` + `HIPPO_*` env overrides).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct Config {
+    /// Markdown vault settings.
     #[serde(default)]
     pub vault: VaultConfig,
+    /// HTTP daemon bind address, auth, and MCP.
     #[serde(default)]
     pub server: ServerConfig,
+    /// Chat and embedding providers.
     #[serde(default)]
     pub llm: LlmConfig,
+    /// Background consolidation / dreaming.
     #[serde(default)]
     pub dream: DreamConfig,
+    /// Optional git sync for the vault.
     #[serde(default)]
     pub git: GitConfig,
+    /// Hybrid retrieval weights.
     #[serde(default)]
     pub retrieval: RetrievalConfig,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Vault location and which frontmatter fields map to markdown body sections.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct VaultConfig {
+    /// Path to the Markdown vault directory.
     pub path: PathBuf,
+    /// Comma-separated property names written as markdown body sections.
     #[serde(default = "default_body_props")]
     pub markdown_body_properties: String,
 }
@@ -39,14 +50,19 @@ impl Default for VaultConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// REST + MCP daemon settings.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ServerConfig {
+    /// Bind address, e.g. `127.0.0.1:8765`.
     #[serde(default = "default_bind")]
     pub bind: String,
+    /// Optional bearer token; when set, all routes except `/healthz` require `Authorization: Bearer …`.
     #[serde(default)]
     pub auth_token: Option<String>,
+    /// Enable the Streamable HTTP MCP endpoint at `/mcp`.
     #[serde(default = "default_true")]
     pub mcp_enabled: bool,
+    /// Max characters for session-start briefs.
     #[serde(default = "default_brief_chars")]
     pub session_brief_max_chars: usize,
 }
@@ -72,26 +88,34 @@ impl Default for ServerConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// LLM and embedding configuration (OpenAI-compatible HTTP, optional Anthropic chat).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct LlmConfig {
-    /// OpenAI-compatible base URL, e.g. https://api.openai.com/v1
+    /// OpenAI-compatible base URL, e.g. `https://api.openai.com/v1`.
     #[serde(default)]
     pub base_url: Option<String>,
+    /// API key for the OpenAI-compatible endpoint.
     #[serde(default)]
     pub api_key: Option<String>,
+    /// Chat model id.
     #[serde(default = "default_chat_model")]
     pub chat_model: String,
+    /// Embedding model id.
     #[serde(default = "default_embed_model")]
     pub embed_model: String,
+    /// Embedding vector dimensions.
     #[serde(default = "default_embed_dims")]
     pub embed_dimensions: usize,
     /// Optional Anthropic API key; when set with anthropic_base_url, chat uses Anthropic Messages API.
     #[serde(default)]
     pub anthropic_api_key: Option<String>,
+    /// Anthropic API base URL.
     #[serde(default)]
     pub anthropic_base_url: Option<String>,
+    /// Anthropic chat model id.
     #[serde(default = "default_anthropic_model")]
     pub anthropic_model: String,
+    /// HTTP timeout for LLM calls in seconds.
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
 }
@@ -138,22 +162,31 @@ impl LlmConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Non-destructive dreaming / consolidation.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct DreamConfig {
+    /// Enable background dreaming when the daemon is idle.
     #[serde(default)]
     pub enabled: bool,
+    /// Seconds of inactivity before a dream pass may start.
     #[serde(default = "default_idle")]
     pub idle_window_secs: u64,
+    /// Max clusters considered per dream run.
     #[serde(default = "default_max_clusters")]
     pub max_clusters_per_run: usize,
+    /// Minimum cold pages before consolidation.
     #[serde(default = "default_min_cold")]
     pub min_cold_pages: usize,
+    /// Compact episode bodies older than this many days.
     #[serde(default = "default_compact_days")]
     pub episode_compact_after_days: u64,
+    /// Lower bound of the contradiction similarity band.
     #[serde(default = "default_contradiction_min")]
     pub contradiction_band_min: f64,
+    /// Upper bound of the contradiction similarity band.
     #[serde(default = "default_contradiction_max")]
     pub contradiction_band_max: f64,
+    /// Commit the vault after a successful dream when git is enabled.
     #[serde(default)]
     pub auto_git_commit: bool,
 }
@@ -192,12 +225,16 @@ impl Default for DreamConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Optional git remote sync for the vault.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct GitConfig {
+    /// Enable git checkpoint / push on sync.
     #[serde(default)]
     pub enabled: bool,
+    /// Remote name.
     #[serde(default = "default_remote")]
     pub remote: String,
+    /// Branch name.
     #[serde(default = "default_branch")]
     pub branch: String,
 }
@@ -219,14 +256,19 @@ impl Default for GitConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Hybrid retrieval fusion weights.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct RetrievalConfig {
+    /// Reciprocal-rank fusion constant.
     #[serde(default = "default_rrf_c")]
     pub rrf_constant: f64,
+    /// Weight for the vector channel.
     #[serde(default = "default_vector_weight")]
     pub vector_weight: f64,
+    /// Weight for the full-text channel.
     #[serde(default = "default_ft_weight")]
     pub fulltext_weight: f64,
+    /// Multiplier applied to pinned / authoritative memories.
     #[serde(default = "default_authority")]
     pub authority_boost: f64,
 }

@@ -12,12 +12,14 @@
 <p align="center">
   <a href="https://github.com/d-a-n/hippo/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/d-a-n/hippo/actions/workflows/ci.yml/badge.svg" /></a>
   <a href="https://github.com/d-a-n/hippo/releases"><img alt="Release" src="https://img.shields.io/github/v/release/d-a-n/hippo?display_name=tag&sort=semver" /></a>
+  <a href="https://d-a-n.github.io/hippo/"><img alt="Docs" src="https://img.shields.io/badge/docs-GitHub%20Pages-0A7EA4.svg" /></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" /></a>
   <a href="https://www.rust-lang.org/"><img alt="Rust" src="https://img.shields.io/badge/rust-1.99%2B-orange.svg" /></a>
   <a href="https://relatedb.ai"><img alt="RelateDB" src="https://img.shields.io/badge/storage-RelateDB%201.7-0A7EA4.svg" /></a>
 </p>
 
 <p align="center">
+  <a href="https://d-a-n.github.io/hippo/">Docs</a> ·
   <a href="#why-hippo">Why</a> ·
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
@@ -80,6 +82,8 @@ hippo serve --vault ./memory-vault
 # offline eval / regression gate
 hippo eval --compare evals/baseline.json
 ```
+
+Full walkthrough, concepts, integration, and generated API / MCP / CLI reference: **[d-a-n.github.io/hippo](https://d-a-n.github.io/hippo/)**.
 
 ## Agent plugins
 
@@ -172,7 +176,17 @@ cargo test --workspace
 cargo test -p memory-eval --test offline_eval
 ```
 
-**CI** runs fmt, clippy, tests, offline eval, and a release build on every PR (no publish).
+Regenerate API / MCP / CLI / config docs after contract changes:
+
+```bash
+UPDATE_DOCS=1 cargo test --workspace
+pip install -r docs/requirements.txt
+mkdocs serve   # http://127.0.0.1:8000
+```
+
+See [AGENTS.md](AGENTS.md) for which hand-written pages to update.
+
+**CI** runs fmt, clippy, tests, offline eval, a release build, and `mkdocs build --strict` on every PR (no publish).
 
 **Releases** bump versions from conventional commits on `main`, attach multi-arch `hippo` binaries to GitHub Releases, and refresh [`Formula/hippo.rb`](Formula/hippo.rb) for Homebrew.
 
