@@ -20,13 +20,19 @@ pub fn purge(vault: &Vault, id: &str) -> Result<()> {
         ));
     };
     let label = pascal(&parsed.label);
-    let revision = parsed.revision.unwrap_or(1);
+    // Tombstone the open revision when the public id has no @rev, so replicas close
+    // the live successor instead of a already-closed revision 1.
+    let revision = match parsed.revision {
+        Some(revision) => revision,
+        None => open_revision(vault, &label, &parsed.scope, &parsed.slug)?.unwrap_or(1),
+    };
+    let target_id = public_id(&parsed.scope, &parsed.label, &parsed.slug, Some(revision));
     feed::import_notes(
         vault,
         &[ExportedNote {
             op: "delete".into(),
             cursor: 0,
-            id: id.to_string(),
+            id: target_id,
             revision,
             scope: parsed.scope.clone(),
             label: label.clone(),
@@ -52,9 +58,37 @@ pub fn purge(vault: &Vault, id: &str) -> Result<()> {
     let mut params = BTreeMap::new();
     params.insert("scope".into(), str_val(&parsed.scope));
     params.insert("slug".into(), str_val(&parsed.slug));
-    let q = format!("MATCH (n:{label}) WHERE n.scope = $scope AND n.slug = $slug DETACH DELETE n");
+    let q = if parsed.revision.is_some() {
+        params.insert("revision".into(), int_val(revision as i64));
+        format!(
+            "MATCH (n:{label}) WHERE n.scope = $scope AND n.slug = $slug AND n.revision = $revision \
+             DETACH DELETE n"
+        )
+    } else {
+        // No @rev means remove every local revision of the slug.
+        format!("MATCH (n:{label}) WHERE n.scope = $scope AND n.slug = $slug DETACH DELETE n")
+    };
     conn.query_with_params(&q, params).map_err(map_err)?;
     Ok(())
+}
+
+fn open_revision(vault: &Vault, label: &str, scope: &str, slug: &str) -> Result<Option<u32>> {
+    let mut conn = vault.connect()?;
+    let mut params = BTreeMap::new();
+    params.insert("scope".into(), str_val(scope));
+    params.insert("slug".into(), str_val(slug));
+    let q = format!(
+        "MATCH (n:{label}) WHERE n.scope = $scope AND n.slug = $slug AND n.closedAt IS NULL \
+         RETURN n.revision AS revision LIMIT 1"
+    );
+    let res = conn.query_with_params(&q, params).map_err(map_err)?;
+    let Some(row) = res.rows.first() else {
+        return Ok(None);
+    };
+    let map = row_map(&res.header.columns, row);
+    Ok(Some(
+        as_i64(map.get("revision").unwrap_or(&Value::Null)).unwrap_or(1) as u32,
+    ))
 }
 
 pub fn feedback(vault: &Vault, id: &str, signal: &str) -> Result<()> {

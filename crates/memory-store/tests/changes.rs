@@ -300,3 +300,86 @@ fn an_unchanged_episode_does_not_take_a_new_cursor() {
     let after = MemoryRepository::changes(&vault, last, &[], 50).unwrap();
     assert!(after.is_empty(), "{after:?}");
 }
+
+#[test]
+fn scoped_feed_pages_past_foreign_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = open_vault(dir.path());
+    for i in 0..5 {
+        MemoryRepository::write_memory(
+            &vault,
+            &decision(
+                &format!("foreign-{i}"),
+                &format!("foreign body {i}"),
+                "other/team",
+            ),
+        )
+        .unwrap();
+    }
+    MemoryRepository::write_memory(
+        &vault,
+        &decision("local-choice", "keep this local note", "slack/acme"),
+    )
+    .unwrap();
+
+    let page = MemoryRepository::changes(&vault, 0, &["slack/*".into()], 2).unwrap();
+    assert!(
+        page.iter().all(|change| change.scope.starts_with("slack/")),
+        "{page:?}"
+    );
+    assert!(
+        page.iter().any(|change| change.id.contains("local-choice")),
+        "{page:?}"
+    );
+
+    let export = MemoryRepository::export_notes(&vault, 0, &["slack/*".into()], 2).unwrap();
+    assert!(
+        export
+            .iter()
+            .any(|note| note.body.contains("keep this local")),
+        "{export:?}"
+    );
+    assert!(
+        export.iter().all(|note| note.scope.starts_with("slack/")),
+        "{export:?}"
+    );
+}
+
+#[test]
+fn document_dry_run_does_not_claim_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = open_vault(dir.path());
+    let documents = vec![ImportDocument {
+        scope: "slack/acme".into(),
+        label: "Decision".into(),
+        external_id: "dry-policy".into(),
+        title: Some("Dry policy".into()),
+        body: "would write on a real import".into(),
+        summary: None,
+        tags: vec![],
+        sensitivity: None,
+        audience: vec![],
+        pinned: false,
+        recorded_at: None,
+        segments: vec![],
+    }];
+    let report = MemoryRepository::import_documents(
+        &vault,
+        "foreign",
+        &documents,
+        true,
+        &RedactionConfig::default(),
+        "laptop",
+    )
+    .unwrap();
+    assert_eq!(report.created, 1, "{report:?}");
+    let scope = MemoryRepository::read_scope(&vault, "slack/acme").unwrap();
+    assert!(
+        scope.owner.as_deref().unwrap_or("").is_empty(),
+        "dry_run claimed owner {:?}",
+        scope.owner
+    );
+    MemoryRepository::claim_scope(&vault, "slack/acme", "cluster").unwrap();
+    let owned = MemoryRepository::read_scope(&vault, "slack/acme").unwrap();
+    assert_eq!(owned.owner.as_deref(), Some("cluster"));
+}

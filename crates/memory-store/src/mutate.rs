@@ -515,11 +515,22 @@ pub fn ingest_episode_with(
         ));
     }
 
-    let started = ep.started_at.unwrap_or_else(Utc::now);
+    let started = ep
+        .started_at
+        .map(|t| t.to_rfc3339())
+        .or_else(|| existing.as_ref().and_then(|e| e.started_at.clone()))
+        .unwrap_or_else(|| Utc::now().to_rfc3339());
     let slug = existing
         .as_ref()
         .map(|e| e.slug.clone())
-        .unwrap_or_else(|| format!("{}-{}", started.format("%Y-%m-%d"), slugify(&external)));
+        .unwrap_or_else(|| {
+            let day = ep
+                .started_at
+                .unwrap_or_else(Utc::now)
+                .format("%Y-%m-%d")
+                .to_string();
+            format!("{}-{}", day, slugify(&external))
+        });
     let storage = existing
         .as_ref()
         .map(|e| e.storage_name.clone())
@@ -529,7 +540,7 @@ pub fn ingest_episode_with(
         .as_ref()
         .map(|e| e.body.clone())
         .unwrap_or_default();
-    let (sensitivity, audience) = episode_trust(vault, &scope, ep);
+    let (sensitivity, audience) = episode_trust_for(vault, &scope, ep, existing.as_ref());
     let (body, stats) = if ep.segments.is_empty() {
         if existing.is_some() && ep.mode != EpisodeMode::Replace {
             (prior_body.clone(), memory_core::SegmentStats::default())
@@ -543,6 +554,26 @@ pub fn ingest_episode_with(
         .summary
         .clone()
         .or_else(|| existing.as_ref().and_then(|e| e.summary.clone()));
+    let agent = ep
+        .agent
+        .clone()
+        .or_else(|| existing.as_ref().and_then(|e| e.agent.clone()));
+    let channel = ep
+        .channel
+        .clone()
+        .or_else(|| existing.as_ref().and_then(|e| e.channel.clone()));
+    let thread_ts = ep
+        .thread_ts
+        .clone()
+        .or_else(|| existing.as_ref().and_then(|e| e.thread_ts.clone()));
+    let permalink = ep
+        .permalink
+        .clone()
+        .or_else(|| existing.as_ref().and_then(|e| e.permalink.clone()));
+    let ended_at = ep
+        .ended_at
+        .map(|t| t.to_rfc3339())
+        .or_else(|| existing.as_ref().and_then(|e| e.ended_at.clone()));
     let changed = existing
         .as_ref()
         .map(|e| {
@@ -575,16 +606,13 @@ pub fn ingest_episode_with(
     params.insert("source".into(), str_val(ep.source.as_str()));
     params.insert("body".into(), str_val(&body));
     params.insert("summary".into(), opt_str(summary.clone()));
-    params.insert("agent".into(), opt_str(ep.agent.clone()));
-    params.insert("channel".into(), opt_str(ep.channel.clone()));
-    params.insert("threadTs".into(), opt_str(ep.thread_ts.clone()));
-    params.insert("permalink".into(), opt_str(ep.permalink.clone()));
+    params.insert("agent".into(), opt_str(agent));
+    params.insert("channel".into(), opt_str(channel));
+    params.insert("threadTs".into(), opt_str(thread_ts));
+    params.insert("permalink".into(), opt_str(permalink));
     params.insert("sourceRef".into(), opt_str(source_ref));
-    params.insert("startedAt".into(), str_val(started.to_rfc3339()));
-    params.insert(
-        "endedAt".into(),
-        opt_str(ep.ended_at.map(|t| t.to_rfc3339())),
-    );
+    params.insert("startedAt".into(), str_val(started));
+    params.insert("endedAt".into(), opt_str(ended_at));
     params.insert("revision".into(), int_val(revision as i64));
     params.insert("sensitivity".into(), str_val(sensitivity.as_str()));
     params.insert("audience".into(), list_str(&audience));
@@ -868,10 +896,10 @@ fn find_open(
         sections.insert("_tags".into(), joined);
     }
     for key in SECTIONS {
-        sections.insert(
-            (*key).into(),
-            as_string(map.get(*key).unwrap_or(&Value::Null)).unwrap_or_default(),
-        );
+        let value = as_string(map.get(*key).unwrap_or(&Value::Null)).unwrap_or_default();
+        if !value.is_empty() {
+            sections.insert((*key).into(), value);
+        }
     }
     Ok(Some(OpenBelief {
         storage_name: as_string(map.get("name").unwrap_or(&Value::Null)).unwrap_or_default(),
@@ -999,6 +1027,12 @@ struct StoredEpisode {
     source_ref: Option<String>,
     sensitivity: Sensitivity,
     audience: Vec<String>,
+    agent: Option<String>,
+    channel: Option<String>,
+    thread_ts: Option<String>,
+    permalink: Option<String>,
+    started_at: Option<String>,
+    ended_at: Option<String>,
 }
 
 fn find_episode(
@@ -1020,7 +1054,10 @@ fn find_episode(
              RETURN e.name AS name, e.slug AS slug, e.scope AS scope, e.body AS body, \
                     e.summary AS summary, e.revision AS revision, e.source AS source, \
                     e.externalKey AS externalKey, e.sourceRef AS sourceRef, \
-                    e.sensitivity AS sensitivity, e.audience AS audience LIMIT 1",
+                    e.sensitivity AS sensitivity, e.audience AS audience, \
+                    e.agent AS agent, e.channel AS channel, e.threadTs AS threadTs, \
+                    e.permalink AS permalink, e.startedAt AS startedAt, e.endedAt AS endedAt \
+             LIMIT 1",
             params,
         )
         .map_err(map_err)?;
@@ -1041,7 +1078,10 @@ fn find_episode_by_slug(vault: &Vault, scope: &str, slug: &str) -> Result<Option
              RETURN e.name AS name, e.slug AS slug, e.scope AS scope, e.body AS body, \
                     e.summary AS summary, e.revision AS revision, e.source AS source, \
                     e.externalKey AS externalKey, e.sourceRef AS sourceRef, \
-                    e.sensitivity AS sensitivity, e.audience AS audience LIMIT 1",
+                    e.sensitivity AS sensitivity, e.audience AS audience, \
+                    e.agent AS agent, e.channel AS channel, e.threadTs AS threadTs, \
+                    e.permalink AS permalink, e.startedAt AS startedAt, e.endedAt AS endedAt \
+             LIMIT 1",
             params,
         )
         .map_err(map_err)?;
@@ -1075,6 +1115,12 @@ fn episode_from_row(columns: &[String], row: &[Value]) -> StoredEpisode {
             Some(Value::List(list)) => list.iter().filter_map(as_string).collect(),
             _ => Vec::new(),
         },
+        agent: as_string(map.get("agent").unwrap_or(&Value::Null)),
+        channel: as_string(map.get("channel").unwrap_or(&Value::Null)),
+        thread_ts: as_string(map.get("threadTs").unwrap_or(&Value::Null)),
+        permalink: as_string(map.get("permalink").unwrap_or(&Value::Null)),
+        started_at: as_string(map.get("startedAt").unwrap_or(&Value::Null)),
+        ended_at: as_string(map.get("endedAt").unwrap_or(&Value::Null)),
     }
 }
 
@@ -1125,16 +1171,38 @@ fn scope_sensitivity(vault: &Vault, scope: &str) -> Sensitivity {
         .unwrap_or(Sensitivity::Internal)
 }
 
-fn episode_trust(vault: &Vault, scope: &str, ep: &EpisodeInput) -> (Sensitivity, Vec<String>) {
+fn episode_trust_for(
+    vault: &Vault,
+    scope: &str,
+    ep: &EpisodeInput,
+    existing: Option<&StoredEpisode>,
+) -> (Sensitivity, Vec<String>) {
     let base = ep
         .sensitivity
+        .or_else(|| existing.map(|e| e.sensitivity))
         .unwrap_or_else(|| scope_sensitivity(vault, scope));
+    let audience = if ep.audience.is_empty() {
+        existing
+            .map(|e| e.audience.as_slice())
+            .unwrap_or(&[])
+            .to_vec()
+    } else if let Some(existing) = existing {
+        let mut audience = existing.audience.clone();
+        for id in &ep.audience {
+            if !audience.iter().any(|have| have == id) {
+                audience.push(id.clone());
+            }
+        }
+        audience
+    } else {
+        ep.audience.clone()
+    };
     let segments: Vec<(Option<Sensitivity>, &[String])> = ep
         .segments
         .iter()
         .map(|segment| (segment.sensitivity, segment.audience.as_slice()))
         .collect();
-    inherit_trust(base, &ep.audience, &segments)
+    inherit_trust(base, &audience, &segments)
 }
 
 /// Sensitivity and audience stored on an episode, looked up by storage name, slug, or external id.
@@ -1209,6 +1277,35 @@ pub fn apply_inherited_trust(
         mem.scope = scope;
     }
     Ok(())
+}
+
+/// Resolve the scope a link endpoint lives in (public id, storage name, or slug).
+pub fn endpoint_scope(vault: &Vault, reference: &str) -> Result<Option<String>> {
+    match parse_public_id(reference) {
+        Ok(NodeRef::Scope(path)) => Ok(Some(path)),
+        Ok(NodeRef::Node(parsed)) => Ok(Some(parsed.scope)),
+        Err(_) => {
+            let mut conn = vault.connect()?;
+            let mut params = BTreeMap::new();
+            params.insert("ref".into(), str_val(reference));
+            let res = conn
+                .query_with_params(
+                    "MATCH (n) WHERE n.name = $ref OR n.slug = $ref \
+                     RETURN n.scope AS scope, n.path AS path, head(labels(n)) AS label LIMIT 1",
+                    params,
+                )
+                .map_err(map_err)?;
+            let Some(row) = res.rows.first() else {
+                return Err(Error::NotFound(reference.into()));
+            };
+            let map = row_map(&res.header.columns, row);
+            let label = as_string(map.get("label").unwrap_or(&Value::Null)).unwrap_or_default();
+            if label == "Scope" {
+                return Ok(as_string(map.get("path").unwrap_or(&Value::Null)));
+            }
+            Ok(as_string(map.get("scope").unwrap_or(&Value::Null)))
+        }
+    }
 }
 
 fn resolve_endpoint(vault: &Vault, reference: &str) -> Result<(String, String)> {
@@ -1381,7 +1478,7 @@ fn import_episode_doc(
         sensitivity: doc.sensitivity,
         audience: doc.audience.clone(),
     };
-    let outcome = episode_dry_outcome(existing.as_ref(), &ep)?;
+    let outcome = episode_dry_outcome(vault, &scope, existing.as_ref(), &ep)?;
     if dry_run || matches!(outcome, DocOutcome::Skipped) {
         return Ok(outcome);
     }
@@ -1389,7 +1486,12 @@ fn import_episode_doc(
     Ok(outcome)
 }
 
-fn episode_dry_outcome(existing: Option<&StoredEpisode>, ep: &EpisodeInput) -> Result<DocOutcome> {
+fn episode_dry_outcome(
+    vault: &Vault,
+    scope: &str,
+    existing: Option<&StoredEpisode>,
+    ep: &EpisodeInput,
+) -> Result<DocOutcome> {
     let Some(existing) = existing else {
         return Ok(DocOutcome::Created);
     };
@@ -1404,12 +1506,7 @@ fn episode_dry_outcome(existing: Option<&StoredEpisode>, ep: &EpisodeInput) -> R
         apply_segments(&prior_body, &ep.segments, ep.mode)?
     };
     let summary = ep.summary.clone().or_else(|| existing.summary.clone());
-    let sensitivity = ep.sensitivity.unwrap_or(existing.sensitivity);
-    let audience = if ep.audience.is_empty() {
-        existing.audience.clone()
-    } else {
-        ep.audience.clone()
-    };
+    let (sensitivity, audience) = episode_trust_for(vault, scope, ep, Some(existing));
     let changed = existing.body != body
         || existing.summary != summary
         || existing.sensitivity != sensitivity

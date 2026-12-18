@@ -406,22 +406,29 @@ impl AppState {
     ) -> Result<()> {
         let access = guard(Capability::Record)?;
         let replica = self.coordinator.config().server.replica.clone();
-        let mut scopes = Vec::new();
-        for reference in [&from, &to] {
-            if let Some(scope) = scope_of(reference) {
-                access.constrain_scopes(std::slice::from_ref(&scope), true)?;
-                scopes.push(scope);
-            }
+        let from_ref = from.clone();
+        let to_ref = to.clone();
+        let scopes = self
+            .blocking(move |v| {
+                let mut scopes = Vec::new();
+                for reference in [&from_ref, &to_ref] {
+                    if let Some(scope) = MemoryRepository::endpoint_scope(v, reference)? {
+                        if !scopes.iter().any(|s| s == &scope) {
+                            scopes.push(scope);
+                        }
+                    }
+                }
+                Ok(scopes)
+            })
+            .await?;
+        for scope in &scopes {
+            access.constrain_scopes(std::slice::from_ref(scope), true)?;
         }
+        self.touch();
         self.blocking(move |v| {
             for scope in &scopes {
                 MemoryRepository::claim_scope(v, scope, &replica)?;
             }
-            Ok(())
-        })
-        .await?;
-        self.touch();
-        self.blocking(move |v| {
             MemoryRepository::link_nodes(v, &from, &to, &rel, &segment_keys, url.as_deref())
         })
         .await
@@ -790,12 +797,5 @@ fn ensure_visible(access: &Access, node: &Json) -> Result<()> {
         Ok(())
     } else {
         Err(Error::NotFound("node".into()))
-    }
-}
-
-fn scope_of(reference: &str) -> Option<String> {
-    match memory_core::parse_public_id(reference).ok()? {
-        memory_core::NodeRef::Node(id) => Some(id.scope),
-        memory_core::NodeRef::Scope(path) => Some(path),
     }
 }

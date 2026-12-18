@@ -138,6 +138,48 @@ fn feedback_neighbors_and_purge() {
 }
 
 #[test]
+fn purge_without_revision_tombstones_the_open_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = open_vault(dir.path());
+    MemoryRepository::write_memory(&vault, &decision("retry-policy", "alpha retry policy"))
+        .unwrap();
+    let mut revised = decision("retry-policy", "beta retry policy");
+    revised.body = "beta retry policy after a revision".into();
+    let recorded = MemoryRepository::write_memory(&vault, &revised).unwrap();
+    assert!(recorded.revision >= 2, "{recorded:?}");
+
+    let other = tempfile::tempdir().unwrap();
+    let follower = open_vault(other.path());
+    let snapshot = MemoryRepository::export_notes(&vault, 0, &[], 200).unwrap();
+    MemoryRepository::import_notes(&follower, &snapshot, false).unwrap();
+    assert!(
+        hits(&follower, "retry")
+            .iter()
+            .any(|name| name == "retry-policy"),
+        "follower missing open note before purge"
+    );
+    let cursor = snapshot.last().map(|note| note.cursor).unwrap_or(0);
+
+    let open_id = public_id("default", "Decision", "retry-policy", None);
+    MemoryRepository::purge(&vault, &open_id).unwrap();
+
+    let feed = MemoryRepository::changes(&vault, cursor, &[], 50).unwrap();
+    let tombstone = feed
+        .iter()
+        .find(|change| change.op == "delete")
+        .expect("delete on feed");
+    assert_eq!(tombstone.revision, recorded.revision, "{tombstone:?}");
+
+    let deletes = MemoryRepository::export_notes(&vault, cursor, &[], 50).unwrap();
+    MemoryRepository::import_notes(&follower, &deletes, false).unwrap();
+    let found = hits(&follower, "retry");
+    assert!(
+        !found.iter().any(|name| name == "retry-policy"),
+        "open successor survived on replica: {found:?}"
+    );
+}
+
+#[test]
 fn reindex_builds_a_chunk_per_segment() {
     let dir = tempfile::tempdir().unwrap();
     let vault = open_vault(dir.path());

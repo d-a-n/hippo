@@ -64,11 +64,13 @@ impl MemoryRepository {
         redaction: &memory_core::RedactionConfig,
         replica: &str,
     ) -> Result<memory_core::DocumentImportReport> {
-        let mut claimed = std::collections::BTreeSet::new();
-        for doc in documents {
-            let scope = memory_core::normalize_scope(&doc.scope)?;
-            if claimed.insert(scope.clone()) {
-                crate::feed::claim_scope(vault, &scope, replica)?;
+        if !dry_run {
+            let mut claimed = std::collections::BTreeSet::new();
+            for doc in documents {
+                let scope = memory_core::normalize_scope(&doc.scope)?;
+                if claimed.insert(scope.clone()) {
+                    crate::feed::claim_scope(vault, &scope, replica)?;
+                }
             }
         }
         crate::mutate::import_documents(vault, source, documents, dry_run, redaction)
@@ -670,6 +672,10 @@ impl MemoryRepository {
         url: Option<&str>,
     ) -> Result<()> {
         crate::mutate::link_nodes(vault, from, to, rel, segment_keys, url)
+    }
+
+    pub fn endpoint_scope(vault: &Vault, reference: &str) -> Result<Option<String>> {
+        crate::mutate::endpoint_scope(vault, reference)
     }
 
     pub fn read_cypher(

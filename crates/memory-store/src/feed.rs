@@ -9,8 +9,9 @@ use crate::value::*;
 use crate::Vault;
 use chrono::Utc;
 use memory_core::{
-    archived_key, open_key, public_id, scope_key, scope_matches, scope_public_id, slugify,
-    ChangeRecord, Error, ExportedNote, ImportReport, Result, ScopeInfo, ScopeUpdate, Sensitivity,
+    archived_key, open_key, parse_public_id, public_id, scope_key, scope_matches, scope_public_id,
+    slugify, ChangeRecord, Error, ExportedNote, ImportReport, NodeRef, Result, ScopeInfo,
+    ScopeUpdate, Sensitivity,
 };
 use relate::Value;
 use std::collections::BTreeMap;
@@ -130,58 +131,77 @@ pub fn changes(
     limit: usize,
 ) -> Result<Vec<ChangeRecord>> {
     let limit = limit.clamp(1, 1000);
-    let mut conn = vault.connect()?;
-    let mut params = BTreeMap::new();
-    params.insert("since".into(), int_val(since as i64));
-    params.insert("limit".into(), int_val(limit as i64));
-    let res = conn
-        .query_with_params(
-            "MATCH (n) \
-             WHERE n.changeSeq > $since AND n.changeOp IS NOT NULL \
-             RETURN n.changeSeq AS cursor, n.changeOp AS op, n.scope AS scope, n.slug AS slug, \
-                    n.revision AS revision, n.recordedAt AS at, n.closedAt AS closedAt, \
-                    labels(n)[0] AS label, n.targetId AS targetId \
-             ORDER BY n.changeSeq \
-             LIMIT $limit",
-            params,
-        )
-        .map_err(map_err)?;
+    let batch = (limit.saturating_mul(8)).clamp(200, 1000);
+    let mut since = since;
     let mut out = Vec::new();
-    for row in &res.rows {
-        let map = row_map(&res.header.columns, row);
-        let scope = as_string(map.get("scope").unwrap_or(&Value::Null)).unwrap_or_default();
-        if !scopes.is_empty()
-            && !scopes
-                .iter()
-                .any(|pat| scope_matches(pat, &scope) || pat == &scope)
-        {
-            continue;
+    loop {
+        let mut conn = vault.connect()?;
+        let mut params = BTreeMap::new();
+        params.insert("since".into(), int_val(since as i64));
+        params.insert("limit".into(), int_val(batch as i64));
+        let res = conn
+            .query_with_params(
+                "MATCH (n) \
+                 WHERE n.changeSeq > $since AND n.changeOp IS NOT NULL \
+                 RETURN n.changeSeq AS cursor, n.changeOp AS op, n.scope AS scope, n.slug AS slug, \
+                        n.revision AS revision, n.recordedAt AS at, n.closedAt AS closedAt, \
+                        labels(n)[0] AS label, n.targetId AS targetId \
+                 ORDER BY n.changeSeq \
+                 LIMIT $limit",
+                params,
+            )
+            .map_err(map_err)?;
+        if res.rows.is_empty() {
+            break;
         }
-        let label = as_string(map.get("label").unwrap_or(&Value::Null)).unwrap_or_default();
-        let slug = as_string(map.get("slug").unwrap_or(&Value::Null)).unwrap_or_default();
-        let revision = as_i64(map.get("revision").unwrap_or(&Value::Null)).unwrap_or(1) as u32;
-        let op =
-            as_string(map.get("op").unwrap_or(&Value::Null)).unwrap_or_else(|| "upsert".into());
-        let id = if label == "Tombstone" {
-            as_string(map.get("targetId").unwrap_or(&Value::Null)).unwrap_or_default()
-        } else if label == "Scope" {
-            scope_public_id(&scope)
-        } else {
-            let revision = (op == "close").then_some(revision);
-            public_id(&scope, &label, &slug, revision)
-        };
-        out.push(ChangeRecord {
-            cursor: as_i64(map.get("cursor").unwrap_or(&Value::Null)).unwrap_or(0) as u64,
-            op,
-            id,
-            revision,
-            scope,
-            label,
-            at: as_string(map.get("at").unwrap_or(&Value::Null))
-                .or_else(|| as_string(map.get("closedAt").unwrap_or(&Value::Null))),
-        });
+        let mut last_cursor = since;
+        for row in &res.rows {
+            let map = row_map(&res.header.columns, row);
+            last_cursor = as_i64(map.get("cursor").unwrap_or(&Value::Null)).unwrap_or(0) as u64;
+            let scope = as_string(map.get("scope").unwrap_or(&Value::Null)).unwrap_or_default();
+            if !scope_allowed(scopes, &scope) {
+                continue;
+            }
+            let label = as_string(map.get("label").unwrap_or(&Value::Null)).unwrap_or_default();
+            let slug = as_string(map.get("slug").unwrap_or(&Value::Null)).unwrap_or_default();
+            let revision = as_i64(map.get("revision").unwrap_or(&Value::Null)).unwrap_or(1) as u32;
+            let op =
+                as_string(map.get("op").unwrap_or(&Value::Null)).unwrap_or_else(|| "upsert".into());
+            let id = if label == "Tombstone" {
+                as_string(map.get("targetId").unwrap_or(&Value::Null)).unwrap_or_default()
+            } else if label == "Scope" {
+                scope_public_id(&scope)
+            } else {
+                let revision = (op == "close").then_some(revision);
+                public_id(&scope, &label, &slug, revision)
+            };
+            out.push(ChangeRecord {
+                cursor: last_cursor,
+                op,
+                id,
+                revision,
+                scope,
+                label,
+                at: as_string(map.get("at").unwrap_or(&Value::Null))
+                    .or_else(|| as_string(map.get("closedAt").unwrap_or(&Value::Null))),
+            });
+            if out.len() >= limit {
+                return Ok(out);
+            }
+        }
+        since = last_cursor;
+        if res.rows.len() < batch {
+            break;
+        }
     }
     Ok(out)
+}
+
+fn scope_allowed(scopes: &[String], scope: &str) -> bool {
+    scopes.is_empty()
+        || scopes
+            .iter()
+            .any(|pat| scope_matches(pat, scope) || pat == scope)
 }
 
 pub fn export_notes(
@@ -195,72 +215,86 @@ pub fn export_notes(
     } else {
         limit.clamp(1, 1000)
     };
-    let mut conn = vault.connect()?;
-    let mut params = BTreeMap::new();
-    params.insert("since".into(), int_val(since as i64));
-    params.insert("limit".into(), int_val(limit as i64));
-    let res = conn
-        .query_with_params(
-            "MATCH (n) \
-             WHERE n.changeSeq > $since AND n.changeOp IS NOT NULL \
-             RETURN n.changeSeq AS cursor, n.changeOp AS op, n.scope AS scope, n.slug AS slug, \
-                    n.revision AS revision, labels(n)[0] AS label, n.title AS title, n.body AS body, \
-                    n.summary AS summary, n.sensitivity AS sensitivity, n.audience AS audience, \
-                    n.tags AS tags, n.pinned AS pinned, n.source AS source, n.externalKey AS externalId, \
-                    n.recordedAt AS recordedAt, n.closedAt AS closedAt, n.owner AS owner, \
-                    n.defaultSensitivity AS defaultSensitivity, n.targetId AS targetId \
-             ORDER BY n.changeSeq \
-             LIMIT $limit",
-            params,
-        )
-        .map_err(map_err)?;
+    let batch = (limit.saturating_mul(8)).clamp(200, 1000);
+    let mut since = since;
     let mut notes = Vec::new();
-    for row in &res.rows {
-        let map = row_map(&res.header.columns, row);
-        let scope = as_string(map.get("scope").unwrap_or(&Value::Null)).unwrap_or_default();
-        if !scopes.is_empty()
-            && !scopes
-                .iter()
-                .any(|pat| scope_matches(pat, &scope) || pat == &scope)
-        {
-            continue;
+    loop {
+        let mut conn = vault.connect()?;
+        let mut params = BTreeMap::new();
+        params.insert("since".into(), int_val(since as i64));
+        params.insert("limit".into(), int_val(batch as i64));
+        let res = conn
+            .query_with_params(
+                "MATCH (n) \
+                 WHERE n.changeSeq > $since AND n.changeOp IS NOT NULL \
+                 RETURN n.changeSeq AS cursor, n.changeOp AS op, n.scope AS scope, n.slug AS slug, \
+                        n.revision AS revision, labels(n)[0] AS label, n.title AS title, n.body AS body, \
+                        n.summary AS summary, n.sensitivity AS sensitivity, n.audience AS audience, \
+                        n.tags AS tags, n.pinned AS pinned, n.source AS source, n.externalKey AS externalId, \
+                        n.recordedAt AS recordedAt, n.closedAt AS closedAt, n.owner AS owner, \
+                        n.defaultSensitivity AS defaultSensitivity, n.targetId AS targetId \
+                 ORDER BY n.changeSeq \
+                 LIMIT $limit",
+                params,
+            )
+            .map_err(map_err)?;
+        if res.rows.is_empty() {
+            break;
         }
-        let label = as_string(map.get("label").unwrap_or(&Value::Null)).unwrap_or_default();
-        let slug = as_string(map.get("slug").unwrap_or(&Value::Null)).unwrap_or_default();
-        let revision = as_i64(map.get("revision").unwrap_or(&Value::Null)).unwrap_or(1) as u32;
-        let op =
-            as_string(map.get("op").unwrap_or(&Value::Null)).unwrap_or_else(|| "upsert".into());
-        let id = if label == "Tombstone" {
-            as_string(map.get("targetId").unwrap_or(&Value::Null)).unwrap_or_default()
-        } else if label == "Scope" {
-            scope_public_id(&scope)
-        } else {
-            let at = (op == "close").then_some(revision);
-            public_id(&scope, &label, &slug, at)
-        };
-        notes.push(ExportedNote {
-            op,
-            cursor: as_i64(map.get("cursor").unwrap_or(&Value::Null)).unwrap_or(0) as u64,
-            id,
-            revision,
-            scope,
-            label,
-            slug,
-            title: as_string(map.get("title").unwrap_or(&Value::Null)),
-            body: as_string(map.get("body").unwrap_or(&Value::Null)).unwrap_or_default(),
-            summary: as_string(map.get("summary").unwrap_or(&Value::Null)),
-            sensitivity: as_string(map.get("sensitivity").unwrap_or(&Value::Null)),
-            audience: string_list(map.get("audience")),
-            tags: string_list(map.get("tags")),
-            pinned: as_bool(map.get("pinned").unwrap_or(&Value::Null)).unwrap_or(false),
-            source: as_string(map.get("source").unwrap_or(&Value::Null)),
-            external_id: as_string(map.get("externalId").unwrap_or(&Value::Null)),
-            project: None,
-            recorded_at: as_string(map.get("recordedAt").unwrap_or(&Value::Null)),
-            closed_at: as_string(map.get("closedAt").unwrap_or(&Value::Null)),
-            owner: as_string(map.get("owner").unwrap_or(&Value::Null)),
-            default_sensitivity: as_string(map.get("defaultSensitivity").unwrap_or(&Value::Null)),
-        });
+        let mut last_cursor = since;
+        for row in &res.rows {
+            let map = row_map(&res.header.columns, row);
+            last_cursor = as_i64(map.get("cursor").unwrap_or(&Value::Null)).unwrap_or(0) as u64;
+            let scope = as_string(map.get("scope").unwrap_or(&Value::Null)).unwrap_or_default();
+            if !scope_allowed(scopes, &scope) {
+                continue;
+            }
+            let label = as_string(map.get("label").unwrap_or(&Value::Null)).unwrap_or_default();
+            let slug = as_string(map.get("slug").unwrap_or(&Value::Null)).unwrap_or_default();
+            let revision = as_i64(map.get("revision").unwrap_or(&Value::Null)).unwrap_or(1) as u32;
+            let op =
+                as_string(map.get("op").unwrap_or(&Value::Null)).unwrap_or_else(|| "upsert".into());
+            let id = if label == "Tombstone" {
+                as_string(map.get("targetId").unwrap_or(&Value::Null)).unwrap_or_default()
+            } else if label == "Scope" {
+                scope_public_id(&scope)
+            } else {
+                let at = (op == "close").then_some(revision);
+                public_id(&scope, &label, &slug, at)
+            };
+            notes.push(ExportedNote {
+                op,
+                cursor: last_cursor,
+                id,
+                revision,
+                scope,
+                label,
+                slug,
+                title: as_string(map.get("title").unwrap_or(&Value::Null)),
+                body: as_string(map.get("body").unwrap_or(&Value::Null)).unwrap_or_default(),
+                summary: as_string(map.get("summary").unwrap_or(&Value::Null)),
+                sensitivity: as_string(map.get("sensitivity").unwrap_or(&Value::Null)),
+                audience: string_list(map.get("audience")),
+                tags: string_list(map.get("tags")),
+                pinned: as_bool(map.get("pinned").unwrap_or(&Value::Null)).unwrap_or(false),
+                source: as_string(map.get("source").unwrap_or(&Value::Null)),
+                external_id: as_string(map.get("externalId").unwrap_or(&Value::Null)),
+                project: None,
+                recorded_at: as_string(map.get("recordedAt").unwrap_or(&Value::Null)),
+                closed_at: as_string(map.get("closedAt").unwrap_or(&Value::Null)),
+                owner: as_string(map.get("owner").unwrap_or(&Value::Null)),
+                default_sensitivity: as_string(
+                    map.get("defaultSensitivity").unwrap_or(&Value::Null),
+                ),
+            });
+            if notes.len() >= limit {
+                return Ok(notes);
+            }
+        }
+        since = last_cursor;
+        if res.rows.len() < batch {
+            break;
+        }
     }
     Ok(notes)
 }
@@ -508,20 +542,40 @@ fn apply_delete(
         params,
     )
     .map_err(map_err)?;
-    if !note.slug.is_empty() && note.label != "Tombstone" {
-        let _ignored = apply_close(
-            vault,
-            &ExportedNote {
-                op: "close".into(),
-                body: String::new(),
-                ..note.clone()
-            },
-            false,
-            &mut ImportReport::default(),
-        );
+    // Feed tombstones are labeled Tombstone; close the target note named in targetId.
+    let close_label = if note.label != "Tombstone" {
+        Some(note.label.clone())
+    } else {
+        match parse_public_id(&id) {
+            Ok(NodeRef::Node(parsed)) => Some(pascal_label(&parsed.label)),
+            _ => None,
+        }
+    };
+    if let Some(label) = close_label {
+        if !note.slug.is_empty() {
+            let _ignored = apply_close(
+                vault,
+                &ExportedNote {
+                    op: "close".into(),
+                    body: String::new(),
+                    label,
+                    ..note.clone()
+                },
+                false,
+                &mut ImportReport::default(),
+            );
+        }
     }
     report.deleted += 1;
     Ok(())
+}
+
+fn pascal_label(snake: &str) -> String {
+    let mut chars = snake.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
 }
 
 fn find_revision(

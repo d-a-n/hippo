@@ -368,6 +368,109 @@ fn private_audience_stays_hidden_and_secrets_are_redacted() {
     assert!(!for_a.iter().any(|body| body.contains("restricted standup")));
 }
 
+#[test]
+fn episode_append_keeps_omitted_trust_and_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = open_vault(dir.path());
+    let first = EpisodeInput {
+        idempotency_key: String::new(),
+        source: EpisodeSource::Slack,
+        body: "private first message".into(),
+        summary: Some("standup".into()),
+        agent: Some("hippo".into()),
+        channel: Some("D1".into()),
+        thread_ts: Some("1.0".into()),
+        permalink: Some("https://example.test/1".into()),
+        author: None,
+        project: None,
+        mentions: vec![],
+        topics: vec![],
+        started_at: Some(at(2024, 6, 1)),
+        ended_at: Some(at(2024, 6, 1)),
+        extract_now: false,
+        external_id: Some("dm-keep".into()),
+        scope: Some("slack/acme".into()),
+        source_ref: None,
+        segments: vec![],
+        mode: EpisodeMode::Append,
+        sensitivity: Some(Sensitivity::Private),
+        audience: vec!["owner".into()],
+    };
+    MemoryRepository::ingest_episode(&vault, &first).unwrap();
+
+    let second = EpisodeInput {
+        idempotency_key: String::new(),
+        source: EpisodeSource::Slack,
+        body: String::new(),
+        summary: None,
+        agent: None,
+        channel: None,
+        thread_ts: None,
+        permalink: None,
+        author: None,
+        project: None,
+        mentions: vec![],
+        topics: vec![],
+        started_at: None,
+        ended_at: None,
+        extract_now: false,
+        external_id: Some("dm-keep".into()),
+        scope: Some("slack/acme".into()),
+        source_ref: None,
+        segments: vec![SegmentInput {
+            segment_key: "m2".into(),
+            at: None,
+            author: None,
+            text: "follow-up without trust fields".into(),
+            op: SegmentOp::Append,
+            sensitivity: None,
+            audience: vec![],
+        }],
+        mode: EpisodeMode::Append,
+        sensitivity: None,
+        audience: vec![],
+    };
+    MemoryRepository::ingest_episode(&vault, &second).unwrap();
+    let stored =
+        MemoryRepository::read_episode(&vault, None, Some("slack/acme"), Some("dm-keep")).unwrap();
+    assert_eq!(stored.sensitivity, Sensitivity::Private);
+    assert_eq!(stored.audience, vec!["owner".to_string()]);
+    assert!(stored.body.contains("follow-up without trust fields"));
+    let meta = MemoryRepository::read_cypher(
+        &vault,
+        "MATCH (e:Episode) WHERE e.externalKey = $key \
+         RETURN e.agent AS agent, e.channel AS channel, e.threadTs AS threadTs, \
+                e.permalink AS permalink, e.startedAt AS startedAt",
+        BTreeMap::from([("key".into(), relate::Value::String("dm-keep".into()))]),
+    )
+    .unwrap();
+    let row = meta["rows"]
+        .as_array()
+        .and_then(|rows| rows.first())
+        .expect("episode row");
+    assert_eq!(row["agent"], "hippo");
+    assert_eq!(row["channel"], "D1");
+    assert_eq!(row["threadTs"], "1.0");
+    assert_eq!(row["permalink"], "https://example.test/1");
+    assert_eq!(row["startedAt"], at(2024, 6, 1).to_rfc3339());
+}
+
+#[test]
+fn identical_memory_write_does_not_phantom_revise() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = open_vault(dir.path());
+    let note = decision(
+        "stable-hash",
+        "same body both times",
+        "default",
+        at(2024, 1, 1),
+    );
+    let first = MemoryRepository::write_memory(&vault, &note).unwrap();
+    let second = MemoryRepository::write_memory(&vault, &note).unwrap();
+    assert_eq!(first.revision, 1, "{first:?}");
+    assert_eq!(second.revision, 1, "{second:?}");
+}
+
 fn recall_for(vault: &Vault, audience: &[&str], max: Option<Sensitivity>) -> Vec<String> {
     let response = MemoryRepository::recall(
         vault,
