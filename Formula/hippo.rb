@@ -38,7 +38,7 @@ class Hippo < Formula
 
   def install
     if (buildpath/"Cargo.toml").exist?
-      system "cargo", "install", "--locked", *std_cargo_args(path: "crates/memory-cli")
+      system "cargo", "install", *std_cargo_args(path: "crates/memory-cli")
     else
       bin.install "hippo"
     end
