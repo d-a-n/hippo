@@ -75,6 +75,9 @@ nav:
       - CLI: reference/cli.md
       - Config: reference/config.md
 
+extra_css:
+  - stylesheets/extra.css
+
 extra:
   social:
     - icon: fontawesome/brands/github
