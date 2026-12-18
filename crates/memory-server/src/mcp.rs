@@ -13,6 +13,7 @@ use memory_core::{
     DreamRequest, EpisodeInput, Error, MemoryWrite, NodeLabel, RecallQuery, Result, TimelineQuery,
 };
 use serde_json::{json, Value};
+use std::time::Instant;
 
 pub const PROTOCOL_VERSION: &str = "2025-03-26";
 
@@ -137,6 +138,7 @@ fn rpc_ok(id: Value, result: Value) -> Value {
 
 /// Handle one JSON-RPC message. Returns `None` for notifications.
 pub async fn handle_message(state: &AppState, msg: Value) -> Option<Value> {
+    let started = Instant::now();
     let id = msg.get("id").cloned();
     let method = msg
         .get("method")
@@ -152,6 +154,8 @@ pub async fn handle_message(state: &AppState, msg: Value) -> Option<Value> {
     if msg.get("jsonrpc").and_then(|v| v.as_str()) != Some("2.0") || method.is_empty() {
         return Some(rpc_error(id, -32600, "invalid request"));
     }
+    let mut tool_name: Option<String> = None;
+    let mut is_error = false;
     let out = match method.as_str() {
         "initialize" => rpc_ok(
             id,
@@ -167,7 +171,9 @@ pub async fn handle_message(state: &AppState, msg: Value) -> Option<Value> {
         "tools/call" => {
             let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+            tool_name = Some(name.to_string());
             if name.is_empty() {
+                is_error = true;
                 rpc_error(id, -32602, "missing tool name")
             } else {
                 match call_tool(state, name, args).await {
@@ -180,17 +186,31 @@ pub async fn handle_message(state: &AppState, msg: Value) -> Option<Value> {
                         )
                     }
                     Err(Error::NotFound(m)) if m.starts_with("unknown tool") => {
+                        is_error = true;
                         rpc_error(id, -32602, m)
                     }
-                    Err(e) => rpc_ok(
-                        id,
-                        json!({"content": [{"type": "text", "text": e.to_string()}], "isError": true}),
-                    ),
+                    Err(e) => {
+                        is_error = true;
+                        rpc_ok(
+                            id,
+                            json!({"content": [{"type": "text", "text": e.to_string()}], "isError": true}),
+                        )
+                    }
                 }
             }
         }
-        _ => rpc_error(id, -32601, format!("method not found: {method}")),
+        _ => {
+            is_error = true;
+            rpc_error(id, -32601, format!("method not found: {method}"))
+        }
     };
+    tracing::debug!(
+        %method,
+        tool = tool_name.as_deref().unwrap_or(""),
+        is_error,
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "mcp request"
+    );
     Some(out)
 }
 

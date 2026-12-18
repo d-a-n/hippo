@@ -40,17 +40,22 @@ impl GitSync {
 }
 
 fn run(cwd: &Path, args: &[&str]) -> Result<()> {
+    let cmd = args.first().copied().unwrap_or("");
     let out = Command::new("git")
         .current_dir(cwd)
         .args(args)
         .output()
         .map_err(|e| Error::Git(e.to_string()))?;
     if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let summary: String = stderr.chars().take(200).collect();
+        tracing::debug!(%cmd, error = %summary, "git failed");
         return Err(Error::Git(format!(
             "git {} failed: {}",
             args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
+            stderr
         )));
     }
+    tracing::debug!(%cmd, "git ok");
     Ok(())
 }
