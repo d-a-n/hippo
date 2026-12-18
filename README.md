@@ -63,7 +63,7 @@ Update later with:
 brew update && brew upgrade hippo
 ```
 
-Prebuilt binaries ship for Apple Silicon, Linux x86_64, and Linux ARM64. Intel Macs build from source (needs a Rust toolchain via Homebrew). Each GitHub Release refreshes [`Formula/hippo.rb`](Formula/hippo.rb) automatically.
+Prebuilt binaries ship for Apple Silicon, Linux x86_64, and Linux ARM64. Homebrew only installs those archives (Intel Mac is not supported). Each GitHub Release refreshes [`Formula/hippo.rb`](Formula/hippo.rb) automatically.
 
 ### From source
 

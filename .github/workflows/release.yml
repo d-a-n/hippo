@@ -205,10 +205,7 @@ jobs:
     if: needs.version.outputs.release_created == 'true'
     strategy:
       fail-fast: false
-      # Intel macOS is not built here. GitHub removed the macos-13 runner, and a
-      # job stuck queued on that label never finishes. That holds this
-      # workflow's concurrency group and blocks every later release. Homebrew
-      # builds that platform from the release tag (see Formula/hippo.rb).
+      # Apple Silicon macOS + Linux arm64/x86_64. Intel Mac is not supported.
       matrix:
         include:
           - os: ubuntu-latest

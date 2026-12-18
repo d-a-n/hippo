@@ -12,16 +12,12 @@ class Hippo < Formula
     regex(%r{href=.*?/tag/v?(\d+(?:\.\d+)+)["' >]}i)
   end
 
+  # Prebuilt binaries only (Apple Silicon macOS + Linux arm64/x86_64).
+  # Intel Mac is not supported.
   on_macos do
     on_arm do
       url "https://github.com/d-a-n/hippo/releases/download/v0.2.1/hippo-v0.2.1-aarch64-apple-darwin.tar.gz"
       sha256 "5941bcee55b4331aed91335cc1e98995ad31bf0ab6415cfb546d44627ae0ea86"
-    end
-    on_intel do
-      # No prebuilt Intel macOS binary yet — build from the release tag.
-      url "https://github.com/d-a-n/hippo/archive/refs/tags/v0.2.1.tar.gz"
-      sha256 "642981cd7b218a3efc18fe8932db0a37cae63dccc92c1a1dd98fab3a368698dc"
-      depends_on "rust" => :build
     end
   end
 
@@ -37,11 +33,7 @@ class Hippo < Formula
   end
 
   def install
-    if (buildpath/"Cargo.toml").exist?
-      system "cargo", "install", *std_cargo_args(path: "crates/memory-cli")
-    else
-      bin.install "hippo"
-    end
+    bin.install "hippo"
   end
 
   # post_install_steps runs inside Homebrew's sandbox, which cannot write to

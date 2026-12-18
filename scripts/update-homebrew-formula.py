@@ -2,8 +2,8 @@
 """Rewrite Formula/hippo.rb for a published GitHub release.
 
 Reads asset SHA-256 digests from the release (preferring *.sha256 sidecars),
-falls back to hashing downloaded tarballs, and uses the source archive when a
-platform binary is missing.
+falls back to hashing downloaded tarballs. Supported platforms are Apple
+Silicon macOS and Linux arm64/x86_64 — all prebuilt; never compile from source.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from pathlib import Path
 
 TARGETS = {
     "aarch64-apple-darwin": ("macos", "arm"),
-    "x86_64-apple-darwin": ("macos", "intel"),
     "aarch64-unknown-linux-gnu": ("linux", "arm"),
     "x86_64-unknown-linux-gnu": ("linux", "intel"),
 }
@@ -55,21 +54,15 @@ def fetch_asset_sha(tag: str, asset_name: str, assets: dict[str, str], token: st
     return sha256_hex(http_get(assets[asset_name], token))
 
 
-def ruby_platform_block(os_name: str, arch: str, url: str, sha: str, source: bool) -> str:
-    lines = [
-        f"    on_{arch} do",
-        f'      url "{url}"',
-        f'      sha256 "{sha}"',
-    ]
-    if source:
-        if os_name == "macos" and arch == "intel":
-            lines.insert(
-                1,
-                "      # No prebuilt Intel macOS binary yet — build from the release tag.",
-            )
-        lines.append('      depends_on "rust" => :build')
-    lines.append("    end")
-    return "\n".join(lines)
+def ruby_platform_block(arch: str, url: str, sha: str) -> str:
+    return "\n".join(
+        [
+            f"    on_{arch} do",
+            f'      url "{url}"',
+            f'      sha256 "{sha}"',
+            "    end",
+        ]
+    )
 
 
 # Kept in sync with Formula/hippo.rb. post_install_steps is sandboxed, so the
@@ -154,10 +147,9 @@ SERVICE_BLOCK = """
 
 def render_formula(
     version: str,
-    platform: dict[tuple[str, str], tuple[str, str, bool]],
+    platform: dict[tuple[str, str], tuple[str, str]],
 ) -> str:
     macos_arm = platform[("macos", "arm")]
-    macos_intel = platform[("macos", "intel")]
     linux_arm = platform[("linux", "arm")]
     linux_intel = platform[("linux", "intel")]
 
@@ -175,22 +167,19 @@ class Hippo < Formula
     regex(%r{{href=.*?/tag/v?(\\d+(?:\\.\\d+)+)["' >]}}i)
   end
 
+  # Prebuilt binaries only (Apple Silicon macOS + Linux arm64/x86_64).
+  # Intel Mac is not supported.
   on_macos do
-{ruby_platform_block("macos", "arm", *macos_arm)}
-{ruby_platform_block("macos", "intel", *macos_intel)}
+{ruby_platform_block("arm", *macos_arm)}
   end
 
   on_linux do
-{ruby_platform_block("linux", "arm", *linux_arm)}
-{ruby_platform_block("linux", "intel", *linux_intel)}
+{ruby_platform_block("arm", *linux_arm)}
+{ruby_platform_block("intel", *linux_intel)}
   end
 
   def install
-    if (buildpath/"Cargo.toml").exist?
-      system "cargo", "install", *std_cargo_args(path: "crates/memory-cli")
-    else
-      bin.install "hippo"
-    end
+    bin.install "hippo"
   end
 {SERVICE_BLOCK}
   test do
@@ -224,20 +213,24 @@ def main() -> int:
     release = json.loads(http_get(api, token).decode())
     assets = {a["name"]: a["browser_download_url"] for a in release.get("assets", [])}
 
-    source_url = f"https://github.com/{args.repo}/archive/refs/tags/{tag}.tar.gz"
-    source_sha = sha256_hex(http_get(source_url, token))
-
-    platform: dict[tuple[str, str], tuple[str, str, bool]] = {}
+    platform: dict[tuple[str, str], tuple[str, str]] = {}
+    missing: list[str] = []
     for triple, (os_name, arch) in TARGETS.items():
         asset = f"hippo-{tag}-{triple}.tar.gz"
         if asset in assets or f"{asset}.sha256" in assets:
             url = f"https://github.com/{args.repo}/releases/download/{tag}/{asset}"
             sha = fetch_asset_sha(tag, asset, assets, token)
-            platform[(os_name, arch)] = (url, sha, False)
+            platform[(os_name, arch)] = (url, sha)
             print(f"binary {triple}: {sha}", file=sys.stderr)
         else:
-            platform[(os_name, arch)] = (source_url, source_sha, True)
-            print(f"source  {triple}: {source_sha}", file=sys.stderr)
+            missing.append(triple)
+            print(f"missing {triple}", file=sys.stderr)
+
+    if missing:
+        raise SystemExit(
+            "Homebrew formula requires prebuilt binaries for every supported "
+            f"platform; missing: {', '.join(missing)}"
+        )
 
     text = render_formula(version, platform)
     if args.dry_run:
