@@ -1,8 +1,9 @@
 name: Release
 
-# Conventional-commit version bump + GitHub Release, without opening a PR.
-# (GITHUB_TOKEN can push tags/releases with contents:write, but many repos
-# disallow Actions from creating PRs — which breaks release-please.)
+# Conventional-commit version bump + GitHub Release.
+# Tags are pushed directly. Commits to main are pushed directly, and if the
+# default-branch ruleset requires a pull request, scripts/land-on-main.sh
+# opens one and squash-merges it.
 on:
   push:
     branches: [main]
@@ -10,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -184,9 +186,7 @@ jobs:
           status = out("git", "status", "--porcelain")
           if status:
               sh("git", "commit", "-m", f"chore: release {next_ver}")
-              # Pull rebase in case of race, then push
-              sh("git", "pull", "--rebase", "origin", "main", check=False)
-              sh("git", "push", "origin", "HEAD:main")
+              sh("bash", "scripts/land-on-main.sh", f"chore: release {next_ver}")
           sh("git", "tag", "-a", tag, "-m", f"Release {next_ver}")
           sh("git", "push", "origin", tag)
 
@@ -308,6 +308,8 @@ jobs:
             --repo "${{ github.repository }}"
 
       - name: Commit and push formula
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           TAG="${{ needs.version.outputs.tag_name }}"
@@ -320,5 +322,4 @@ jobs:
             exit 0
           fi
           git commit -m "chore(homebrew): bump formula to ${VER}"
-          git pull --rebase origin main || true
-          git push origin HEAD:main
+          bash scripts/land-on-main.sh "chore(homebrew): bump formula to ${VER}"
