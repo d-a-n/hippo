@@ -8,6 +8,16 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Split a comma-separated scopes query string into globs.
+pub(crate) fn split_scopes(raw: Option<String>) -> Vec<String> {
+    raw.unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// Change feed query. `scopes` is a comma-separated list of scope globs.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct ChangeParams {
@@ -135,6 +145,9 @@ pub struct ProjectLimitQuery {
     /// Project slug.
     #[serde(default)]
     pub project: Option<String>,
+    /// Comma-separated scope globs. Empty means every scope the token can read.
+    #[serde(default)]
+    pub scopes: Option<String>,
     /// Maximum rows to return.
     #[serde(default)]
     pub limit: Option<usize>,
@@ -152,6 +165,9 @@ pub struct TimelineParams {
     /// Restrict to a project slug.
     #[serde(default)]
     pub project: Option<String>,
+    /// Comma-separated scope globs. Empty means every scope the token can read.
+    #[serde(default)]
+    pub scopes: Option<String>,
     /// Maximum items to return.
     #[serde(default)]
     pub limit: Option<usize>,

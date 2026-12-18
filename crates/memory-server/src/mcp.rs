@@ -5,7 +5,7 @@
 //! operations as the REST API via [`crate::catalogue`].
 
 use crate::api::{
-    CypherBody, EpisodeLookup, FeedbackBody, GetNodeQuery, LinkBody, NeighborQuery,
+    split_scopes, CypherBody, EpisodeLookup, FeedbackBody, GetNodeQuery, LinkBody, NeighborQuery,
     ProjectLimitQuery, SyncBody, TimelineParams,
 };
 use crate::catalogue;
@@ -75,7 +75,12 @@ pub async fn call_tool(state: &AppState, name: &str, args: Value) -> Result<Valu
             let q: ProjectLimitQuery = serde_json::from_value(args)?;
             Ok(serde_json::to_value(
                 state
-                    .list_label(NodeLabel::Decision, q.project, q.limit.unwrap_or(20))
+                    .list_label(
+                        NodeLabel::Decision,
+                        q.project,
+                        split_scopes(q.scopes),
+                        q.limit.unwrap_or(20),
+                    )
                     .await?,
             )?)
         }
@@ -83,7 +88,12 @@ pub async fn call_tool(state: &AppState, name: &str, args: Value) -> Result<Valu
             let q: ProjectLimitQuery = serde_json::from_value(args)?;
             Ok(serde_json::to_value(
                 state
-                    .list_label(NodeLabel::Gotcha, q.project, q.limit.unwrap_or(50))
+                    .list_label(
+                        NodeLabel::Gotcha,
+                        q.project,
+                        split_scopes(q.scopes),
+                        q.limit.unwrap_or(50),
+                    )
                     .await?,
             )?)
         }
@@ -91,7 +101,12 @@ pub async fn call_tool(state: &AppState, name: &str, args: Value) -> Result<Valu
             let q: ProjectLimitQuery = serde_json::from_value(args)?;
             Ok(serde_json::to_value(
                 state
-                    .list_label(NodeLabel::Standard, q.project, q.limit.unwrap_or(50))
+                    .list_label(
+                        NodeLabel::Standard,
+                        q.project,
+                        split_scopes(q.scopes),
+                        q.limit.unwrap_or(50),
+                    )
                     .await?,
             )?)
         }
@@ -101,6 +116,7 @@ pub async fn call_tool(state: &AppState, name: &str, args: Value) -> Result<Valu
                 since: p.since.unwrap_or_else(default_since),
                 until: p.until,
                 project: p.project,
+                scopes: split_scopes(p.scopes),
                 limit: p.limit.unwrap_or(50),
             };
             Ok(serde_json::to_value(state.timeline(q).await?)?)

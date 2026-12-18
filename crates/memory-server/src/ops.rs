@@ -67,7 +67,9 @@ impl AppState {
         let access = caller();
         let resp = StatusResponse {
             version: env!("CARGO_PKG_VERSION").to_string(),
-            vault_path: cfg.vault.path.display().to_string(),
+            vault_path: access
+                .allows(Capability::Admin)
+                .then(|| cfg.vault.path.display().to_string()),
             node_counts: counts,
             llm_configured: self.llm.chat_configured(),
             embedder_configured: self.llm.embed_configured(),
@@ -270,14 +272,18 @@ impl AppState {
         &self,
         label: NodeLabel,
         project: Option<String>,
+        scopes: Vec<String>,
         limit: usize,
     ) -> Result<Vec<RecallHit>> {
         let access = guard(Capability::Read)?;
         let started = Instant::now();
         self.touch();
         let limit = limit.clamp(1, 200);
+        let scopes = access.constrain_scopes(&scopes, false)?;
         let hits = self
-            .blocking(move |v| MemoryRepository::list_by_label(v, label, project.as_deref(), limit))
+            .blocking(move |v| {
+                MemoryRepository::list_by_label(v, label, project.as_deref(), &scopes, limit)
+            })
             .await?;
         let hits = visible_hits(hits, &access);
         tracing::debug!(
@@ -289,10 +295,11 @@ impl AppState {
         Ok(hits)
     }
 
-    pub async fn timeline(&self, q: TimelineQuery) -> Result<Vec<TimelineItem>> {
+    pub async fn timeline(&self, mut q: TimelineQuery) -> Result<Vec<TimelineItem>> {
         let access = guard(Capability::Read)?;
         let started = Instant::now();
         self.touch();
+        q.scopes = access.constrain_scopes(&q.scopes, false)?;
         let items = self
             .blocking(move |v| MemoryRepository::timeline(v, &q))
             .await?;
@@ -661,9 +668,7 @@ impl AppState {
         let NodeRef::Node(parsed) = memory_core::parse_public_id(&id)? else {
             return Err(Error::Validation("feedback expects a note id".into()));
         };
-        // Feedback mutates a note but is scoped by the read grant when write is unset.
-        let use_write = !access.write_scopes.is_empty();
-        access.constrain_scopes(std::slice::from_ref(&parsed.scope), use_write)?;
+        access.constrain_scopes(std::slice::from_ref(&parsed.scope), true)?;
         let id2 = id.clone();
         let signal2 = signal.clone();
         let res = self
@@ -703,7 +708,8 @@ impl AppState {
     }
 
     pub async fn merge_people(&self, from: String, into: String) -> Result<()> {
-        guard(Capability::Curate)?;
+        let access = guard(Capability::Curate)?;
+        access.constrain_scopes(&["*".into()], true)?;
         self.blocking(move |v| MemoryRepository::merge_people(v, &from, &into))
             .await
     }

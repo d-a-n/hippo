@@ -38,7 +38,7 @@ fn decision(name: &str, body: &str) -> MemoryWrite {
         supersedes: None,
         supersede_reason: None,
         slot: None,
-        pinned: false,
+        pinned: None,
         status: None,
         valid_from: None,
         expires_at: None,

@@ -450,9 +450,9 @@ pub struct MemoryWrite {
     /// Optional slot key for mutually exclusive architecture notes.
     #[serde(default)]
     pub slot: Option<String>,
-    /// Pin so retrieval boosts this memory.
+    /// Pin so retrieval boosts this memory. Omitted on revise keeps the stored value.
     #[serde(default)]
-    pub pinned: bool,
+    pub pinned: Option<bool>,
     /// Explicit status override.
     #[serde(default)]
     pub status: Option<MemoryStatus>,
@@ -695,6 +695,9 @@ pub struct TimelineQuery {
     /// Restrict to a project slug.
     #[serde(default)]
     pub project: Option<String>,
+    /// Scope globs. Empty means every scope the caller may read.
+    #[serde(default)]
+    pub scopes: Vec<String>,
     /// Maximum items to return.
     #[serde(default = "default_limit")]
     pub limit: usize,
@@ -788,8 +791,9 @@ pub struct SessionBrief {
 pub struct StatusResponse {
     /// Hippo package version.
     pub version: String,
-    /// Absolute vault path.
-    pub vault_path: String,
+    /// Absolute vault path. Only filled for admin callers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_path: Option<String>,
     /// Counts of nodes by label.
     pub node_counts: BTreeMap<String, u64>,
     /// Whether a chat LLM is configured.
@@ -919,9 +923,9 @@ pub struct ImportDocument {
     /// Identities party to this note when it is private or restricted.
     #[serde(default)]
     pub audience: Vec<String>,
-    /// Pin so retrieval boosts this memory.
+    /// Pin so retrieval boosts this memory. Omitted keeps the stored pin on re-import.
     #[serde(default)]
-    pub pinned: bool,
+    pub pinned: Option<bool>,
     /// When the note was recorded at the source.
     #[serde(default)]
     pub recorded_at: Option<DateTime<Utc>>,

@@ -50,7 +50,7 @@ fn decision_in_scope(
         supersedes: None,
         supersede_reason: None,
         slot: None,
-        pinned: false,
+        pinned: None,
         status: Some(MemoryStatus::Active),
         valid_from: valid_from.map(at),
         expires_at: None,

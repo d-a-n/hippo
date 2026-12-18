@@ -42,7 +42,7 @@ fn decision(name: &str, body: &str, scope: &str, when: DateTime<Utc>) -> MemoryW
         supersedes: None,
         supersede_reason: None,
         slot: None,
-        pinned: false,
+        pinned: None,
         status: None,
         valid_from: Some(when),
         expires_at: None,

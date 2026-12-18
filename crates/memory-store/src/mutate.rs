@@ -47,6 +47,7 @@ struct OpenBelief {
     content_hash: String,
     sections: BTreeMap<String, String>,
     sensitivity: Sensitivity,
+    pinned: bool,
 }
 
 pub fn migrate(vault: &Vault) -> Result<usize> {
@@ -261,7 +262,14 @@ pub fn write_memory_with(
         .and_then(|v| v.as_str())
         .unwrap_or(&mem.body)
         .to_string();
-    let pinned = mem.pinned || mem.label == NodeLabel::Standard;
+    let pinned = if mem.label == NodeLabel::Standard {
+        true
+    } else {
+        mem.pinned
+            .unwrap_or_else(|| open.as_ref().map(|o| o.pinned).unwrap_or(false))
+    };
+    let status = mem.status.unwrap_or(MemoryStatus::Active);
+    let expires = mem.expires_at.map(|t| t.to_rfc3339()).unwrap_or_default();
     let hash = belief_hash(
         &title,
         &mem.body,
@@ -272,6 +280,8 @@ pub fn write_memory_with(
         &text,
         sensitivity,
         &audience,
+        status,
+        &expires,
     );
 
     if let Some(open) = &open {
@@ -299,11 +309,7 @@ pub fn write_memory_with(
         .unwrap_or(1);
     let storage = open_key(&scope, &slug);
     let label = mem.label.as_str();
-    let status = mem
-        .status
-        .unwrap_or(MemoryStatus::Active)
-        .as_str()
-        .to_string();
+    let status = status.as_str().to_string();
 
     if let Some(open) = &open {
         let archived = archived_key(&scope, &slug, open.revision);
@@ -437,7 +443,7 @@ pub fn write_memory_with(
         })
     });
     if let Some(derived) = derived {
-        link_episode(vault, label, &storage, &derived)?;
+        link_episode(vault, label, &storage, &derived, &scope)?;
     }
 
     if let Some(open) = &open {
@@ -547,6 +553,16 @@ pub fn ingest_episode_with(
                 .to_string();
             format!("{}-{}", day, slugify(&external))
         });
+    if existing.is_none() {
+        if let Some(collision) = find_episode_by_slug(vault, &scope, &slug)? {
+            let other = collision.external_key.as_deref().unwrap_or("");
+            if other != external {
+                return Err(Error::Conflict(format!(
+                    "episode slug {slug} already exists in scope {scope} for a different external id"
+                )));
+            }
+        }
+    }
     let storage = existing
         .as_ref()
         .map(|e| e.storage_name.clone())
@@ -849,6 +865,8 @@ fn belief_hash(
     text: &str,
     sensitivity: Sensitivity,
     audience: &[String],
+    status: MemoryStatus,
+    expires_at: &str,
 ) -> String {
     let mut parts = vec![
         title.to_string(),
@@ -857,6 +875,8 @@ fn belief_hash(
         text.to_string(),
         pinned.to_string(),
         sensitivity.as_str().to_string(),
+        status.as_str().to_string(),
+        expires_at.to_string(),
     ];
     parts.extend(audience.iter().cloned());
     for (key, value) in sections {
@@ -888,7 +908,7 @@ fn find_open(
         "MATCH (n:{}) WHERE n.scope = $scope AND n.slug = $slug AND n.closedAt IS NULL \
          RETURN n.name AS name, n.revision AS revision, n.contentHash AS contentHash, \
                 n.title AS title, n.body AS body, n.tags AS tags, n.sensitivity AS sensitivity, \
-                {returns} LIMIT 1",
+                n.pinned AS pinned, {returns} LIMIT 1",
         label.as_str()
     );
     let res = conn.query_with_params(&q, params).map_err(map_err)?;
@@ -928,6 +948,7 @@ fn find_open(
             .as_deref()
             .and_then(Sensitivity::parse)
             .unwrap_or(Sensitivity::Internal),
+        pinned: as_bool(map.get("pinned").unwrap_or(&Value::Null)).unwrap_or(false),
     }))
 }
 
@@ -965,8 +986,14 @@ fn relate_to(
     Ok(())
 }
 
-fn link_episode(vault: &Vault, label: &str, storage: &str, derived: &DerivedFrom) -> Result<()> {
-    let target = resolve_episode_name(vault, &derived.episode)?;
+fn link_episode(
+    vault: &Vault,
+    label: &str,
+    storage: &str,
+    derived: &DerivedFrom,
+    scope: &str,
+) -> Result<()> {
+    let target = resolve_episode_name(vault, &derived.episode, Some(scope))?;
     let mut conn = vault.connect()?;
     let mut params = BTreeMap::new();
     params.insert("name".into(), str_val(storage));
@@ -981,11 +1008,28 @@ fn link_episode(vault: &Vault, label: &str, storage: &str, derived: &DerivedFrom
     Ok(())
 }
 
-fn resolve_episode_name(vault: &Vault, reference: &str) -> Result<String> {
+fn resolve_episode_name(vault: &Vault, reference: &str, scope: Option<&str>) -> Result<String> {
     if let Ok(NodeRef::Node(parsed)) = parse_public_id(reference) {
+        if let Some(expected) = scope {
+            if parsed.scope != expected {
+                return Err(Error::Forbidden(
+                    "derived_from episode must be in the same scope as the write".into(),
+                ));
+            }
+        }
         if let Some(found) = find_episode_by_slug(vault, &parsed.scope, &parsed.slug)? {
             return Ok(found.storage_name);
         }
+    }
+    if let Some(scope) = scope {
+        if let Some(found) = find_episode_by_slug(vault, scope, reference)? {
+            return Ok(found.storage_name);
+        }
+        let qualified = format!("{scope}::{reference}");
+        if let Some(found) = find_episode(vault, scope, reference, &qualified)? {
+            return Ok(found.storage_name);
+        }
+        return Err(Error::NotFound(format!("episode {reference}")));
     }
     let mut conn = vault.connect()?;
     let mut params = BTreeMap::new();
@@ -1231,10 +1275,17 @@ fn episode_trust_for(
             .to_vec()
     } else if let Some(existing) = existing {
         let mut audience = existing.audience.clone();
+        let mut widened = false;
         for id in &ep.audience {
             if !audience.iter().any(|have| have == id) {
                 audience.push(id.clone());
+                widened = true;
             }
+        }
+        if widened && !allow_lower {
+            return Err(Error::Forbidden(
+                "curate capability is required to widen audience".into(),
+            ));
         }
         audience
     } else {
@@ -1304,6 +1355,13 @@ pub fn apply_inherited_trust(
     let Some((inherited, audience, scope)) = note_trust(vault, &source)? else {
         return Ok(());
     };
+    if let (Some(write_scope), Some(episode_scope)) = (mem.scope.as_deref(), scope.as_deref()) {
+        if write_scope != episode_scope {
+            return Err(Error::Forbidden(
+                "derived_from episode must be in the same scope as the write".into(),
+            ));
+        }
+    }
     if let Some(requested) = mem.sensitivity {
         if requested < inherited && !allow_lower {
             return Err(Error::Forbidden(
@@ -1315,6 +1373,16 @@ pub fn apply_inherited_trust(
     }
     if mem.audience.is_empty() {
         mem.audience = audience;
+    } else {
+        let widened = mem
+            .audience
+            .iter()
+            .any(|id| !audience.iter().any(|have| have == id));
+        if widened && !allow_lower {
+            return Err(Error::Forbidden(
+                "curate capability is required to widen audience".into(),
+            ));
+        }
     }
     if mem.scope.is_none() {
         mem.scope = scope;
@@ -1609,7 +1677,14 @@ fn import_memory_doc(
         .map(|t| slugify(t))
         .filter(|t| t != "untitled")
         .collect();
-    let pinned = mem.pinned || mem.label == NodeLabel::Standard;
+    let pinned = if mem.label == NodeLabel::Standard {
+        true
+    } else {
+        mem.pinned
+            .unwrap_or_else(|| open.as_ref().map(|o| o.pinned).unwrap_or(false))
+    };
+    let status = mem.status.unwrap_or(MemoryStatus::Active);
+    let expires = mem.expires_at.map(|t| t.to_rfc3339()).unwrap_or_default();
     let hash = belief_hash(
         &title,
         &mem.body,
@@ -1620,6 +1695,8 @@ fn import_memory_doc(
         &mem.body,
         sensitivity,
         &mem.audience,
+        status,
+        &expires,
     );
     let outcome = match &open {
         None => DocOutcome::Created,

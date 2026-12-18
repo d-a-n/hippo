@@ -295,6 +295,7 @@ fn search_channels(
             NodeLabel::Gotcha,
             NodeLabel::Standard,
             NodeLabel::Fact,
+            NodeLabel::Concept,
         ]
     } else {
         q.labels.clone()
@@ -428,11 +429,9 @@ impl MemoryRepository {
         let mut params = BTreeMap::new();
         params.insert("since".into(), str_val(q.since.to_rfc3339()));
         params.insert("until".into(), str_val(until.to_rfc3339()));
-        params.insert("limit".into(), int_val(q.limit as i64));
-        params.insert(
-            "project".into(),
-            opt_str(q.project.as_ref().map(|p| slugify(p))),
-        );
+        // Over-fetch when filtering in Rust so scope/project cuts do not starve the limit.
+        let fetch = (q.limit.max(1) * 4).max(50) as i64;
+        params.insert("limit".into(), int_val(fetch));
         let res = conn
             .query_with_params(
                 r#"
@@ -460,6 +459,15 @@ impl MemoryRepository {
                     continue;
                 }
             }
+            let scope = as_string(m.get("scope").unwrap_or(&Value::Null));
+            if !q.scopes.is_empty() {
+                let Some(scope) = scope.as_deref() else {
+                    continue;
+                };
+                if !q.scopes.iter().any(|pattern| scope_matches(pattern, scope)) {
+                    continue;
+                }
+            }
             let at = as_string(m.get("at").unwrap_or(&Value::Null))
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
                 .map(|d| d.with_timezone(&Utc))
@@ -471,7 +479,7 @@ impl MemoryRepository {
                 at,
                 project,
                 summary: as_string(m.get("summary").unwrap_or(&Value::Null)),
-                scope: as_string(m.get("scope").unwrap_or(&Value::Null)),
+                scope,
                 sensitivity: as_string(m.get("sensitivity").unwrap_or(&Value::Null))
                     .as_deref()
                     .and_then(Sensitivity::parse),
@@ -480,6 +488,9 @@ impl MemoryRepository {
                     _ => Vec::new(),
                 },
             });
+            if items.len() >= q.limit.max(1) {
+                break;
+            }
         }
         Ok(items)
     }
@@ -518,6 +529,7 @@ impl MemoryRepository {
         vault: &Vault,
         label: NodeLabel,
         project: Option<&str>,
+        scopes: &[String],
         limit: usize,
     ) -> Result<Vec<RecallHit>> {
         let mut conn = vault.connect()?;
@@ -560,6 +572,14 @@ impl MemoryRepository {
             let p = slugify(project);
             hits.retain(|h| h.project.as_deref() == Some(p.as_str()));
         }
+        if !scopes.is_empty() {
+            hits.retain(|h| {
+                let Some(scope) = h.scope.as_deref() else {
+                    return false;
+                };
+                scopes.iter().any(|pattern| scope_matches(pattern, scope))
+            });
+        }
         hits.truncate(limit.max(1));
         Ok(hits)
     }
@@ -569,9 +589,9 @@ impl MemoryRepository {
         project: Option<&str>,
         max_chars: usize,
     ) -> Result<SessionBrief> {
-        let standards = Self::list_by_label(vault, NodeLabel::Standard, project, 10)?;
-        let recent_decisions = Self::list_by_label(vault, NodeLabel::Decision, project, 8)?;
-        let gotchas = Self::list_by_label(vault, NodeLabel::Gotcha, project, 8)?;
+        let standards = Self::list_by_label(vault, NodeLabel::Standard, project, &[], 10)?;
+        let recent_decisions = Self::list_by_label(vault, NodeLabel::Decision, project, &[], 8)?;
+        let gotchas = Self::list_by_label(vault, NodeLabel::Gotcha, project, &[], 8)?;
         let mut chars = 0usize;
         let mut truncated = false;
         let mut take = |items: Vec<RecallHit>| {

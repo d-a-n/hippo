@@ -7,10 +7,10 @@ pub mod mcp;
 pub mod ops;
 
 use api::{
-    ChangePage, ChangeParams, CypherBody, EpisodeLookup, ExportPage, ExportParams, FeedbackBody,
-    GetNodeQuery, ImportBody, ImportDocumentsBody, LinkBody, LintQuery, LintReport, MergeBody,
-    NeighborPage, NeighborQuery, ProjectLimitQuery, PurgeBody, ScopeQuery, SessionStartBody,
-    SyncBody, TimelineParams,
+    split_scopes, ChangePage, ChangeParams, CypherBody, EpisodeLookup, ExportPage, ExportParams,
+    FeedbackBody, GetNodeQuery, ImportBody, ImportDocumentsBody, LinkBody, LintQuery, LintReport,
+    MergeBody, NeighborPage, NeighborQuery, ProjectLimitQuery, PurgeBody, ScopeQuery,
+    SessionStartBody, SyncBody, TimelineParams,
 };
 use axum::{
     extract::{Path, Query, Request, State},
@@ -143,15 +143,6 @@ async fn readyz(State(s): State<AppState>) -> Response {
 
 async fn status(State(s): State<AppState>) -> ApiResult<memory_core::StatusResponse> {
     Ok(Json(s.status().await?))
-}
-
-fn split_scopes(raw: Option<String>) -> Vec<String> {
-    raw.unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(str::to_string)
-        .collect()
 }
 
 async fn get_changes(
@@ -293,8 +284,13 @@ async fn get_decisions(
     Query(p): Query<ProjectLimitQuery>,
 ) -> ApiResult<Vec<memory_core::RecallHit>> {
     Ok(Json(
-        s.list_label(NodeLabel::Decision, p.project, p.limit.unwrap_or(20))
-            .await?,
+        s.list_label(
+            NodeLabel::Decision,
+            p.project,
+            split_scopes(p.scopes),
+            p.limit.unwrap_or(20),
+        )
+        .await?,
     ))
 }
 
@@ -303,8 +299,13 @@ async fn get_gotchas(
     Query(p): Query<ProjectLimitQuery>,
 ) -> ApiResult<Vec<memory_core::RecallHit>> {
     Ok(Json(
-        s.list_label(NodeLabel::Gotcha, p.project, p.limit.unwrap_or(50))
-            .await?,
+        s.list_label(
+            NodeLabel::Gotcha,
+            p.project,
+            split_scopes(p.scopes),
+            p.limit.unwrap_or(50),
+        )
+        .await?,
     ))
 }
 
@@ -313,8 +314,13 @@ async fn get_standards(
     Query(p): Query<ProjectLimitQuery>,
 ) -> ApiResult<Vec<memory_core::RecallHit>> {
     Ok(Json(
-        s.list_label(NodeLabel::Standard, p.project, p.limit.unwrap_or(50))
-            .await?,
+        s.list_label(
+            NodeLabel::Standard,
+            p.project,
+            split_scopes(p.scopes),
+            p.limit.unwrap_or(50),
+        )
+        .await?,
     ))
 }
 
@@ -326,6 +332,7 @@ async fn get_timeline(
         since: p.since.unwrap_or_else(ops::default_since),
         until: p.until,
         project: p.project,
+        scopes: split_scopes(p.scopes),
         limit: p.limit.unwrap_or(50),
     };
     Ok(Json(s.timeline(q).await?))
