@@ -11,14 +11,13 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  RUSTFLAGS: -Dwarnings
 
 jobs:
   check:
     name: Lint, test, build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -32,6 +31,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy
+        # Deny warnings only for workspace crates (not transitive deps).
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Test
