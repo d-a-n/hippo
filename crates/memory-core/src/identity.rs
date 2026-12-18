@@ -177,20 +177,33 @@ pub fn cypher_node_label(raw: &str) -> Result<&'static str> {
     }
 }
 
-/// `slack/*` matches one trailing segment. `*` matches every scope.
+/// Scope glob matching.
+///
+/// - `*` as a whole pattern matches every scope.
+/// - `*` as a path segment matches exactly one segment (`slack/*` → `slack/dm`).
+/// - `**` matches zero or more segments (`code/**` → `code`, `code/a`, `code/a/b/c`).
 pub fn scope_matches(pattern: &str, scope: &str) -> bool {
     if pattern == "*" {
         return true;
     }
-    let pattern: Vec<&str> = pattern.split('/').collect();
-    let scope: Vec<&str> = scope.split('/').collect();
-    if pattern.len() != scope.len() {
-        return false;
+    let pattern: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
+    let scope: Vec<&str> = scope.split('/').filter(|s| !s.is_empty()).collect();
+    match_scope_parts(&pattern, &scope)
+}
+
+fn match_scope_parts(pattern: &[&str], scope: &[&str]) -> bool {
+    match (pattern.first().copied(), scope.first().copied()) {
+        (None, None) => true,
+        (Some("**"), _) => {
+            // Consume zero scope segments, or one and keep `**`.
+            match_scope_parts(&pattern[1..], scope)
+                || (!scope.is_empty() && match_scope_parts(pattern, &scope[1..]))
+        }
+        (Some(want), Some(got)) if want == "*" || want == got => {
+            match_scope_parts(&pattern[1..], &scope[1..])
+        }
+        _ => false,
     }
-    pattern
-        .iter()
-        .zip(scope)
-        .all(|(want, got)| *want == "*" || *want == got)
 }
 
 /// `code/<host>/<owner>/<repo>` from a git remote URL.
@@ -284,6 +297,11 @@ mod tests {
         assert!(scope_matches("default/*", "default/hippo"));
         assert!(!scope_matches("default/*", "default/hippo/extra"));
         assert!(scope_matches("*", "slack/dm"));
+        assert!(scope_matches("code/**", "code/github-com/acme/api"));
+        assert!(scope_matches("code/**", "code"));
+        assert!(scope_matches("slack/**", "slack/dm"));
+        assert!(!scope_matches("code/**", "codex/a"));
+        assert!(scope_matches("code/*/*/*", "code/github-com/acme/api"));
         assert_eq!(
             open_key("default/hippo", "retry-policy"),
             "default__hippo__retry-policy"

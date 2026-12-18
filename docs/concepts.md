@@ -43,7 +43,7 @@ A scope is a node, not a directory. Notes keep Relate's `Label/<file>.md` layout
 
 `hippo://default/hippo/decision/retry-policy`
 
-A closed revision adds `@3`. The scope note itself is `hippo://scopes/default/hippo`. Scope paths are slash-separated. `slack/*` matches one trailing segment. `*` matches every scope. A scoped recall does not return notes that have no scope.
+A closed revision adds `@3`. The scope note itself is `hippo://scopes/default/hippo`. Scope paths are slash-separated. `slack/*` matches one trailing segment. `code/**` matches zero or more segments under `code` (including `code` itself and `code/github-com/acme/api`). `*` matches every scope. Prefer `/**` for grants over trees whose depth varies (coding scopes from git remotes are four segments). A scoped recall does not return notes that have no scope.
 
 Two scopes may use the same slug. Recall takes `scopes`, `sources`, and `tags` in addition to the project filter. Hits carry `id`, `scope`, `revision`, and citations back to episode segments.
 
@@ -59,7 +59,7 @@ Responses carry `trust: "untrusted"`. The stored text stays plain. Fence markers
 
 Before text is stored, embedded, or sent to a model, Hippo replaces common token shapes with `<redacted:kind>`. The write result reports how many replacements it made. Extra patterns live in `[redaction]`.
 
-Named tokens live in `[[server.tokens]]` as SHA-256 hashes. Each token has capabilities (`read`, `ingest`, `record`, `feedback`, `curate`, `admin`), read and write scope globs, and a sensitivity ceiling. `server.auth_token` remains a plaintext admin bearer. The daemon re-reads the token list when the config file changes. `tools/list` hides tools the token cannot call. Loopback with no token configured stays an admin session. `hippo token create` prints a secret once and the config block that stores its hash.
+Named tokens live in `[[server.tokens]]` as SHA-256 hashes. Each token has capabilities (`read`, `ingest`, `record`, `feedback`, `curate`, `admin`), read and write scope globs, and a sensitivity ceiling. Set `require_audience = true` on a colleague-facing token so recall rejects calls without `for_audience` (or an `X-Hippo-Audience` header from a trusted client). The header intersects with any model-supplied audience and never widens it. `server.auth_token` remains a plaintext admin bearer. The daemon re-reads the token list when the config file changes. `tools/list` hides tools the token cannot call. Loopback with no token configured stays an admin session. `hippo token create` prints a secret once and the config block that stores its hash.
 
 ## Change feed and replicas
 

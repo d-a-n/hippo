@@ -732,7 +732,17 @@ pub fn ingest_episode_with(
         }
     }
 
-    let index_text = summary.clone().unwrap_or_else(|| body.clone());
+    // Embed only new/updated segment text (or a short first-write body). Never the full episode.
+    let index_text = if !stats.changed_text.is_empty() {
+        stats.changed_text
+    } else if existing.is_none() {
+        summary
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| body.chars().take(8_000).collect())
+    } else {
+        String::new()
+    };
     Ok(EpisodeWriteResult {
         episode: storage,
         id: public_id(&scope, "episode", &slug, None),

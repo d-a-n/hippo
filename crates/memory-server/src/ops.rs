@@ -201,8 +201,10 @@ impl AppState {
 
     pub async fn recall(&self, mut q: RecallQuery) -> Result<RecallResponse> {
         let access = guard(Capability::Read)?;
+        q.for_audience = access.effective_audience(&q.for_audience);
+        access.require_for_audience(&q.for_audience)?;
         q.scopes = access.constrain_scopes(&q.scopes, false)?;
-        q.max_sensitivity = Some(access.ceiling(q.max_sensitivity, !q.for_audience.is_empty()));
+        q.max_sensitivity = Some(access.read_ceiling(q.max_sensitivity, &q.for_audience));
         let started = Instant::now();
         self.touch();
         if q.query.trim().is_empty() {
@@ -793,11 +795,12 @@ fn visible_note(
             return false;
         }
     }
+    let for_audience = access.effective_audience(&[]);
     note_visible(
         sensitivity,
         audience,
-        Some(access.ceiling(None, false)),
-        &[],
+        Some(access.read_ceiling(None, &for_audience)),
+        &for_audience,
     )
 }
 

@@ -268,7 +268,7 @@ Branch name.
 Hybrid retrieval weights.
 
 - **Type:** `RetrievalConfig`
-- **Default:** `{"rrf_constant":60.0,"vector_weight":0.7,"fulltext_weight":0.3,"authority_boost":1.15,"authority_labels":["standard"]}`
+- **Default:** `{"rrf_constant":60.0,"vector_weight":0.7,"fulltext_weight":0.3,"authority_boost":1.15,"authority_labels":["standard","decision","architecture","gotcha","fact","concept"],"default_labels":[]}`
 
 Hybrid retrieval fusion weights.
 
@@ -303,10 +303,17 @@ Multiplier applied to pinned memories and to labels in `authority_labels`.
 ### `authority_labels`
 
 Labels that receive `authority_boost` even when they are not pinned.
-Matched case-insensitively. Defaults to `standard`.
+Matched case-insensitively. Defaults to curated memory labels (not episode).
 
 - **Type:** `array<string>`
-- **Default:** `["standard"]`
+- **Default:** `["standard","decision","architecture","gotcha","fact","concept"]`
+
+### `default_labels`
+
+Default recall labels when the query omits `labels`. Empty uses the built-in set.
+
+- **Type:** `array<string>`
+- **Default:** `[]`
 
 ## `log`
 

@@ -125,6 +125,9 @@ pub struct TokenConfig {
     /// Highest sensitivity this token may read.
     #[serde(default = "default_restricted")]
     pub max_sensitivity: crate::types::Sensitivity,
+    /// When true, read ops require `for_audience`. A missing value is rejected.
+    #[serde(default)]
+    pub require_audience: bool,
 }
 
 fn default_restricted() -> crate::types::Sensitivity {
@@ -350,9 +353,12 @@ pub struct RetrievalConfig {
     #[serde(default = "default_authority")]
     pub authority_boost: f64,
     /// Labels that receive `authority_boost` even when they are not pinned.
-    /// Matched case-insensitively. Defaults to `standard`.
+    /// Matched case-insensitively. Defaults to curated memory labels (not episode).
     #[serde(default = "default_authority_labels")]
     pub authority_labels: Vec<String>,
+    /// Default recall labels when the query omits `labels`. Empty uses the built-in set.
+    #[serde(default)]
+    pub default_labels: Vec<String>,
 }
 
 fn default_rrf_c() -> f64 {
@@ -368,7 +374,14 @@ fn default_authority() -> f64 {
     1.15
 }
 fn default_authority_labels() -> Vec<String> {
-    vec!["standard".into()]
+    vec![
+        "standard".into(),
+        "decision".into(),
+        "architecture".into(),
+        "gotcha".into(),
+        "fact".into(),
+        "concept".into(),
+    ]
 }
 
 impl Default for RetrievalConfig {
@@ -379,6 +392,7 @@ impl Default for RetrievalConfig {
             fulltext_weight: default_ft_weight(),
             authority_boost: default_authority(),
             authority_labels: default_authority_labels(),
+            default_labels: Vec::new(),
         }
     }
 }

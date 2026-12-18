@@ -50,6 +50,10 @@ pub struct Access {
     pub read_scopes: Vec<String>,
     pub write_scopes: Vec<String>,
     pub max_sensitivity: Sensitivity,
+    /// When true, read ops that can surface private notes require `for_audience`.
+    pub require_audience: bool,
+    /// Audience forced by a trusted client header (`X-Hippo-Audience`). Never widened by the model.
+    pub request_audience: Vec<String>,
 }
 
 impl Access {
@@ -61,7 +65,51 @@ impl Access {
             read_scopes: vec!["*".into()],
             write_scopes: vec!["*".into()],
             max_sensitivity: Sensitivity::Restricted,
+            require_audience: false,
+            request_audience: Vec::new(),
         }
+    }
+
+    /// Reject recalls that omit `for_audience` when this token requires one and no header set it.
+    pub fn require_for_audience(&self, for_audience: &[String]) -> Result<()> {
+        if self.require_audience && for_audience.is_empty() && self.request_audience.is_empty() {
+            return Err(Error::Validation(
+                "for_audience required for this token".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Effective audience for a read: header ∩ body, or either side when the other is empty.
+    pub fn effective_audience(&self, requested: &[String]) -> Vec<String> {
+        if self.request_audience.is_empty() {
+            return requested.to_vec();
+        }
+        if requested.is_empty() {
+            return self.request_audience.clone();
+        }
+        requested
+            .iter()
+            .filter(|id| self.request_audience.iter().any(|have| have == *id))
+            .cloned()
+            .collect()
+    }
+
+    /// Ceiling when `require_audience` is set but no audience was supplied: public/internal only.
+    pub fn read_ceiling(
+        &self,
+        requested: Option<Sensitivity>,
+        for_audience: &[String],
+    ) -> Sensitivity {
+        if self.require_audience && for_audience.is_empty() {
+            let capped = Sensitivity::Internal;
+            return if capped <= self.max_sensitivity {
+                capped
+            } else {
+                self.max_sensitivity
+            };
+        }
+        self.ceiling(requested, !for_audience.is_empty())
     }
 
     pub fn allows(&self, cap: Capability) -> bool {
@@ -263,6 +311,8 @@ mod tests {
             read_scopes: vec!["*".into()],
             write_scopes: vec!["slack/*".into()],
             max_sensitivity: Sensitivity::Private,
+            require_audience: false,
+            request_audience: vec![],
         };
         assert!(access.authorize(Capability::Admin).is_err());
         assert_eq!(
@@ -284,6 +334,8 @@ mod tests {
             read_scopes: vec![],
             write_scopes: vec![],
             max_sensitivity: Sensitivity::Internal,
+            require_audience: false,
+            request_audience: vec![],
         };
         assert!(access.constrain_scopes(&[], false).is_err());
         assert!(access.constrain_scopes(&["default".into()], false).is_err());

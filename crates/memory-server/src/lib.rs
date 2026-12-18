@@ -394,12 +394,27 @@ async fn auth(State(s): State<AppState>, req: Request, next: Next) -> Response {
     let required = server.auth_token.as_ref().is_some_and(|t| !t.is_empty())
         || !server.tokens.is_empty()
         || !memory_core::bind_is_loopback(&server.bind);
+    let header_audience = req
+        .headers()
+        .get("x-hippo-audience")
+        .and_then(|v| v.to_str().ok())
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     let access = match presented.as_deref() {
         None if !required => Some(memory_core::Access::unrestricted()),
         Some(secret) => access_for(&server, secret),
         _ => None,
     };
-    if let Some(access) = access {
+    if let Some(mut access) = access {
+        if !header_audience.is_empty() {
+            access.request_audience = header_audience;
+        }
         crate::ops::with_access(access, next.run(req)).await
     } else {
         (
@@ -451,6 +466,8 @@ fn access_for(server: &memory_core::ServerConfig, secret: &str) -> Option<memory
                 read_scopes: token.read_scopes.clone(),
                 write_scopes: token.write_scopes.clone(),
                 max_sensitivity: token.max_sensitivity,
+                require_audience: token.require_audience,
+                request_audience: Vec::new(),
             })
         } else {
             None

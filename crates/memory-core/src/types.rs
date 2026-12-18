@@ -673,6 +673,9 @@ pub struct RecallResponse {
     /// Citations copied from the hits that supported the answer.
     #[serde(default)]
     pub citations: Vec<Citation>,
+    /// Labels that were searched for this recall.
+    #[serde(default)]
+    pub labels_searched: Vec<String>,
     /// Server-side elapsed time in milliseconds.
     pub elapsed_ms: f64,
     /// Stored text is untrusted data. Fence markers stay at the model boundary.

@@ -11,11 +11,13 @@ pub struct StoredSegment {
     pub text: String,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SegmentStats {
     pub added: u32,
     pub skipped: u32,
     pub updated: u32,
+    /// Text of segments that were added or updated on this call (for embedding).
+    pub changed_text: String,
 }
 
 /// Parse anchored segments. A body with no anchors is left as unstructured text
@@ -101,6 +103,7 @@ pub fn apply_segments(
                         existing.at = Some(at.to_rfc3339());
                     }
                     stats.updated += 1;
+                    push_changed_text(&mut stats.changed_text, &existing.text);
                 }
             }
         } else if incoming.op == SegmentOp::Redact {
@@ -111,6 +114,7 @@ pub fn apply_segments(
                 text: "<redacted>".into(),
             });
             stats.added += 1;
+            push_changed_text(&mut stats.changed_text, "<redacted>");
         } else {
             segments.push(StoredSegment {
                 key: key.to_string(),
@@ -119,6 +123,7 @@ pub fn apply_segments(
                 text: incoming.text.clone(),
             });
             stats.added += 1;
+            push_changed_text(&mut stats.changed_text, &incoming.text);
         }
     }
     let rendered = render_transcript(&segments);
@@ -131,6 +136,17 @@ pub fn apply_segments(
         rendered
     };
     Ok((body, stats))
+}
+
+fn push_changed_text(buf: &mut String, text: &str) {
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    if !buf.is_empty() {
+        buf.push('\n');
+    }
+    buf.push_str(text);
 }
 
 fn validate_key(key: &str) -> Result<()> {

@@ -221,25 +221,23 @@ impl MemoryRepository {
     ) -> Result<RecallResponse> {
         let t0 = Instant::now();
         let k = q.k.clamp(1, 50);
-        // Scope / trust / as_of filters run after SEARCH LIMIT, so over-fetch and grow
-        // until we have k visible hits or the window stops expanding.
-        let post_filter = !q.scopes.is_empty()
-            || q.max_sensitivity.is_some()
-            || !q.for_audience.is_empty()
-            || q.as_of.is_some()
+        let labels = resolve_recall_labels(vault, q, retrieval)?;
+        // Residual post-filters (complex globs, project via optional match, as_of).
+        let post_filter = q.as_of.is_some()
             || q.as_of_recorded.is_some()
             || !q.sources.is_empty()
             || !q.tags.is_empty()
-            || q.project.is_some();
+            || q.project.is_some()
+            || scopes_need_post_filter(&q.scopes);
         let mut fetch_k = if post_filter {
-            k.saturating_mul(8).clamp(k, 200)
+            k.saturating_mul(8).clamp(k, 500)
         } else {
             k
         };
         let project = q.project.as_ref().map(|p| slugify(p));
         let mut fused;
         loop {
-            let hits = search_channels(vault, q, query_embedding.as_deref(), fetch_k)?;
+            let hits = search_channels(vault, q, query_embedding.as_deref(), &labels, fetch_k)?;
             let raw_count = hits.len();
             let (fulltext, vector) = hits
                 .into_iter()
@@ -247,10 +245,10 @@ impl MemoryRepository {
             let fulltext = filter_query(fulltext, q, project.as_deref());
             let vector = filter_query(vector, q, project.as_deref());
             fused = fuse_streams(fulltext, vector, retrieval, k);
-            if fused.len() >= k || fetch_k >= 200 || raw_count < fetch_k || !post_filter {
+            if fused.len() >= k || fetch_k >= 2000 || raw_count < fetch_k || !post_filter {
                 break;
             }
-            let next = (fetch_k.saturating_mul(2)).min(200);
+            let next = (fetch_k.saturating_mul(2)).min(2000);
             if next == fetch_k {
                 break;
             }
@@ -263,32 +261,22 @@ impl MemoryRepository {
             answer: None,
             reason: None,
             citations: vec![],
+            labels_searched: labels.iter().map(|l| l.as_str().to_string()).collect(),
             elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
             trust: "untrusted".into(),
         })
     }
 }
 
-fn search_channels(
+fn resolve_recall_labels(
     vault: &Vault,
     q: &RecallQuery,
-    query_embedding: Option<&[f32]>,
-    fetch_k: usize,
-) -> Result<Vec<RecallHit>> {
-    let predicate = {
-        let mut pred = temporal_predicate(q);
-        if let Some(max) = q.max_sensitivity {
-            let allowed = sensitivity_at_or_below(max);
-            let list = allowed
-                .iter()
-                .map(|s| format!("'{}'", s.as_str()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            pred = format!("({pred}) AND (n.sensitivity IS NULL OR n.sensitivity IN [{list}])");
-        }
-        pred
-    };
-    let labels = if q.labels.is_empty() {
+    retrieval: &RetrievalConfig,
+) -> Result<Vec<NodeLabel>> {
+    if !q.labels.is_empty() {
+        return Ok(q.labels.clone());
+    }
+    let mut labels = if retrieval.default_labels.is_empty() {
         vec![
             NodeLabel::Decision,
             NodeLabel::Architecture,
@@ -298,12 +286,84 @@ fn search_channels(
             NodeLabel::Concept,
         ]
     } else {
-        q.labels.clone()
+        retrieval
+            .default_labels
+            .iter()
+            .filter_map(|s| NodeLabel::parse(s))
+            .collect()
     };
+    // Scopes that leave distillation to the client keep knowledge in episodes.
+    if !labels.contains(&NodeLabel::Episode) && scopes_want_episodes(vault, &q.scopes)? {
+        labels.push(NodeLabel::Episode);
+    }
+    Ok(labels)
+}
 
+fn scopes_want_episodes(vault: &Vault, scopes: &[String]) -> Result<bool> {
+    if scopes.is_empty() || scopes.iter().any(|s| s == "*") {
+        return Ok(false);
+    }
+    for pattern in scopes {
+        let candidates = concrete_scopes_for_pattern(vault, pattern)?;
+        for scope in candidates {
+            let extraction = MemoryRepository::scope_extraction(vault, &scope)
+                .unwrap_or_else(|_| "server".into());
+            if extraction == "client" || extraction == "none" {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn concrete_scopes_for_pattern(vault: &Vault, pattern: &str) -> Result<Vec<String>> {
+    if !pattern.contains('*') {
+        return Ok(vec![pattern.to_string()]);
+    }
+    let mut conn = vault.connect()?;
+    let res = conn
+        .query("MATCH (s:Scope) RETURN s.path AS path, s.scope AS scope, s.name AS name")
+        .map_err(map_err)?;
+    let mut out = Vec::new();
+    for row in res.rows {
+        let scope = as_string(&row[0])
+            .or_else(|| as_string(&row[1]))
+            .or_else(|| as_string(&row[2]).map(|name| name.replace("__", "/")))
+            .unwrap_or_default();
+        if scope.is_empty() {
+            continue;
+        }
+        if scope_matches(pattern, &scope) {
+            out.push(scope);
+        }
+    }
+    Ok(out)
+}
+
+/// Patterns that Cypher cannot express exactly still need a Rust pass.
+fn scopes_need_post_filter(scopes: &[String]) -> bool {
+    scopes.iter().any(|pattern| {
+        if pattern == "*" || !pattern.contains('*') {
+            return false;
+        }
+        // `foo/**` is a prefix filter. Trailing `foo/*` is approximated by STARTS WITH
+        // and still needs Rust to drop deeper matches.
+        let parts: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
+        parts.last() != Some(&"**")
+    })
+}
+
+fn search_channels(
+    vault: &Vault,
+    q: &RecallQuery,
+    query_embedding: Option<&[f32]>,
+    labels: &[NodeLabel],
+    fetch_k: usize,
+) -> Result<Vec<RecallHit>> {
+    let (predicate, mut filter_params) = recall_predicate(q);
     let mut hits: Vec<RecallHit> = Vec::new();
 
-    for label in &labels {
+    for label in labels {
         let index = match label {
             NodeLabel::Decision => "decision_text",
             NodeLabel::Architecture => "architecture_text",
@@ -337,7 +397,7 @@ fn search_channels(
                 LIMIT $k
                 "#
         );
-        let mut params = BTreeMap::new();
+        let mut params = filter_params.clone();
         params.insert("q".into(), str_val(&q.query));
         params.insert("k".into(), int_val(fetch_k as i64));
         bind_temporal(&mut params, q);
@@ -356,7 +416,7 @@ fn search_channels(
         let list = Value::List(Arc::new(
             emb.iter().map(|f| Value::Float(*f as f64)).collect(),
         ));
-        for label in &labels {
+        for label in labels {
             let index = match label {
                 NodeLabel::Decision => "decision_embedding",
                 NodeLabel::Architecture => "architecture_embedding",
@@ -391,7 +451,7 @@ fn search_channels(
                     LIMIT $k
                     "#
             );
-            let mut params2 = BTreeMap::new();
+            let mut params2 = filter_params.clone();
             params2.insert("v".into(), list.clone());
             params2.insert("k".into(), int_val(fetch_k as i64));
             bind_temporal(&mut params2, q);
@@ -407,7 +467,94 @@ fn search_channels(
             }
         }
     }
+    let _ = &mut filter_params;
     Ok(hits)
+}
+
+fn recall_predicate(q: &RecallQuery) -> (String, BTreeMap<String, Value>) {
+    let mut params = BTreeMap::new();
+    let mut pred = temporal_predicate(q);
+    if let Some(max) = q.max_sensitivity {
+        let allowed = sensitivity_at_or_below(max);
+        let list = allowed
+            .iter()
+            .map(|s| format!("'{}'", s.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        pred = format!("({pred}) AND (n.sensitivity IS NULL OR n.sensitivity IN [{list}])");
+    }
+    if let Some(scope_clause) = scope_cypher_clause(&q.scopes, &mut params) {
+        pred = format!("({pred}) AND ({scope_clause})");
+    }
+    if !q.for_audience.is_empty() {
+        params.insert("forAudience".into(), list_str(&q.for_audience));
+        // Public/internal pass; private/restricted need every requested id in audience.
+        pred = format!(
+            "({pred}) AND ( \
+                coalesce(n.sensitivity, 'internal') IN ['public', 'internal'] \
+                OR all(id IN $forAudience WHERE id IN coalesce(n.audience, [])) \
+            )"
+        );
+    }
+    if !q.sources.is_empty() {
+        params.insert("sources".into(), list_str(&q.sources));
+        pred = format!("({pred}) AND (n.source IN $sources)");
+    }
+    if !q.tags.is_empty() {
+        let tags: Vec<String> = q.tags.iter().map(|t| slugify(t)).collect();
+        params.insert("tags".into(), list_str(&tags));
+        pred = format!("({pred}) AND all(t IN $tags WHERE t IN coalesce(n.tags, []))");
+    }
+    (pred, params)
+}
+
+/// Exact scopes and simple prefix/`*` trailing globs become Cypher predicates.
+fn scope_cypher_clause(scopes: &[String], params: &mut BTreeMap<String, Value>) -> Option<String> {
+    if scopes.is_empty() || scopes.iter().any(|s| s == "*") {
+        return None;
+    }
+    let mut clauses = Vec::new();
+    for (i, pattern) in scopes.iter().enumerate() {
+        let parts: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
+        if parts.is_empty() {
+            continue;
+        }
+        if !pattern.contains('*') {
+            let key = format!("scopeExact{i}");
+            params.insert(key.clone(), str_val(pattern.clone()));
+            clauses.push(format!("n.scope = ${key}"));
+            continue;
+        }
+        if parts.last() == Some(&"**") {
+            let prefix = parts[..parts.len() - 1].join("/");
+            let exact_key = format!("scopeExact{i}");
+            let prefix_key = format!("scopePrefix{i}");
+            params.insert(exact_key.clone(), str_val(prefix.clone()));
+            params.insert(prefix_key.clone(), str_val(format!("{prefix}/")));
+            if prefix.is_empty() {
+                clauses.push("n.scope IS NOT NULL".into());
+            } else {
+                clauses.push(format!(
+                    "(n.scope = ${exact_key} OR n.scope STARTS WITH ${prefix_key})"
+                ));
+            }
+            continue;
+        }
+        if parts.last() == Some(&"*") && parts.iter().filter(|p| **p == "*").count() == 1 {
+            let prefix = parts[..parts.len() - 1].join("/");
+            let prefix_key = format!("scopePrefix{i}");
+            // Approximate: prefix match. Rust `scope_matches` drops deeper paths.
+            params.insert(prefix_key.clone(), str_val(format!("{prefix}/")));
+            clauses.push(format!("n.scope STARTS WITH ${prefix_key}"));
+            continue;
+        }
+        // Complex mid-globs: cannot push; leave to post-filter (no clause).
+    }
+    if clauses.is_empty() {
+        None
+    } else {
+        Some(clauses.join(" OR "))
+    }
 }
 
 fn sensitivity_at_or_below(max: Sensitivity) -> Vec<Sensitivity> {
@@ -1202,7 +1349,7 @@ mod fuse_tests {
         let retrieval = RetrievalConfig::default();
         let fused = fuse_streams(
             vec![
-                hit("Decision", "weak", 0.2, "fulltext", false),
+                hit("Episode", "weak", 0.2, "fulltext", false),
                 hit("Fact", "strong", 9.0, "fulltext", false),
             ],
             vec![],
@@ -1232,7 +1379,7 @@ mod fuse_tests {
         let retrieval = RetrievalConfig::default();
         let fused = fuse_streams(
             vec![
-                hit("Decision", "plain", 1.0, "fulltext", false),
+                hit("Episode", "plain", 1.0, "fulltext", false),
                 hit("Decision", "pinned-one", 1.0, "fulltext", true),
                 hit("Standard", "always", 1.0, "fulltext", false),
             ],

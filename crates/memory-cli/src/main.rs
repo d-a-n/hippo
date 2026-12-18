@@ -842,6 +842,16 @@ fn doctor(config: Option<&std::path::Path>, vault: Option<&std::path::Path>) -> 
     } else {
         println!("verbose log: off");
     }
+    for token in &cfg.server.tokens {
+        for grant in token.read_scopes.iter().chain(token.write_scopes.iter()) {
+            if grant == "code/*" || grant.starts_with("code/*/") && !grant.contains("**") {
+                println!(
+                    "token {}: WARN grant `{grant}` is one-segment-deep; coding scopes from git remotes need `code/**`",
+                    token.name
+                );
+            }
+        }
+    }
     if !ok {
         bail!("doctor found problems");
     }
@@ -1615,11 +1625,16 @@ fn hook_episode(agent: &str, raw: &str, project: Option<&str>, event: &str) -> E
     } else {
         summary
     };
+    let summary = if transcript.starts_with("transcript truncated") {
+        format!("{agent} {event}; {transcript}")
+    } else {
+        format!("{agent} {event}")
+    };
     EpisodeInput {
         idempotency_key: session_key(agent, raw),
         source: EpisodeSource::CodingAgent,
         body,
-        summary: Some(format!("{agent} {event}")),
+        summary: Some(summary),
         agent: Some(agent.into()),
         channel: None,
         thread_ts: None,
@@ -1683,12 +1698,8 @@ fn transcript_segments(raw: &str) -> (Vec<SegmentInput>, String) {
     let Some(text) = path.and_then(|path| std::fs::read_to_string(path).ok()) else {
         return (Vec::new(), String::new());
     };
-    let mut segments = Vec::new();
-    let mut total = 0usize;
+    let mut all = Vec::new();
     for (index, line) in text.lines().enumerate() {
-        if total >= EPISODE_TEXT_CAP {
-            break;
-        }
         let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
@@ -1702,9 +1713,8 @@ fn transcript_segments(raw: &str) -> (Vec<SegmentInput>, String) {
         if content.trim().is_empty() {
             continue;
         }
-        let capped = cap_chars(&content, SEGMENT_TEXT_CAP.min(EPISODE_TEXT_CAP - total));
-        total = total.saturating_add(capped.len());
-        segments.push(SegmentInput {
+        let capped = cap_chars(&content, SEGMENT_TEXT_CAP);
+        all.push(SegmentInput {
             segment_key: format!("{role}-{index}"),
             at: None,
             author: Some(role.to_string()),
@@ -1714,8 +1724,62 @@ fn transcript_segments(raw: &str) -> (Vec<SegmentInput>, String) {
             audience: vec![],
         });
     }
+    let (segments, dropped) = window_transcript_segments(all, EPISODE_TEXT_CAP);
+    let marker = if dropped > 0 {
+        format!("transcript truncated_segments={dropped}")
+    } else {
+        "transcript".into()
+    };
     // Never fall back to the raw JSONL — that dumps tool outputs and secrets.
-    (segments, "transcript".into())
+    (segments, marker)
+}
+
+/// Keep the first user prompt and the most recent turns that fit under `cap` chars.
+fn window_transcript_segments(all: Vec<SegmentInput>, cap: usize) -> (Vec<SegmentInput>, usize) {
+    let total: usize = all.iter().map(|s| s.text.len()).sum();
+    if total <= cap || all.is_empty() {
+        return (all, 0);
+    }
+    let first_user = all.iter().position(|s| {
+        s.author
+            .as_deref()
+            .is_some_and(|a| a.eq_ignore_ascii_case("user") || a.eq_ignore_ascii_case("human"))
+    });
+    let mut kept_tail = Vec::new();
+    let mut used = 0usize;
+    for seg in all.iter().rev() {
+        let next = used.saturating_add(seg.text.len());
+        if next > cap {
+            break;
+        }
+        used = next;
+        kept_tail.push(seg.clone());
+    }
+    kept_tail.reverse();
+    let mut kept = Vec::new();
+    if let Some(idx) = first_user {
+        let head = &all[idx];
+        if !kept_tail.iter().any(|s| s.segment_key == head.segment_key) {
+            let head_len = head.text.len();
+            while used.saturating_add(head_len) > cap {
+                if let Some(removed) = kept_tail.first().cloned() {
+                    used = used.saturating_sub(removed.text.len());
+                    kept_tail.remove(0);
+                } else {
+                    break;
+                }
+            }
+            if used.saturating_add(head_len) <= cap {
+                kept.push(head.clone());
+                used = used.saturating_add(head_len);
+            }
+        }
+    }
+    let before = all.len();
+    kept.extend(kept_tail);
+    let dropped = before.saturating_sub(kept.len());
+    let _ = used;
+    (kept, dropped)
 }
 
 fn transcript_line_text(row: &serde_json::Value) -> String {
@@ -2041,7 +2105,8 @@ fn uuid_like() -> String {
 
 #[cfg(test)]
 mod transcript_tests {
-    use super::transcript_line_text;
+    use super::{transcript_line_text, window_transcript_segments};
+    use memory_core::SegmentInput;
 
     #[test]
     fn claude_code_message_content_blocks_are_parsed() {
@@ -2061,6 +2126,52 @@ mod transcript_tests {
         assert!(text.contains("[tool_use:Bash]"), "{text}");
         assert!(text.contains("[tool_result]"), "{text}");
         assert!(!text.contains("\"command\""), "{text}");
+    }
+
+    #[test]
+    fn long_transcript_keeps_first_user_and_final_turns() {
+        let mut all = vec![SegmentInput {
+            segment_key: "user-0".into(),
+            at: None,
+            author: Some("user".into()),
+            text: "fix the deploy window".into(),
+            op: Default::default(),
+            sensitivity: None,
+            audience: vec![],
+        }];
+        for i in 1..40 {
+            all.push(SegmentInput {
+                segment_key: format!("assistant-{i}"),
+                at: None,
+                author: Some("assistant".into()),
+                text: "x".repeat(5_000),
+                op: Default::default(),
+                sensitivity: None,
+                audience: vec![],
+            });
+        }
+        all.push(SegmentInput {
+            segment_key: "assistant-final".into(),
+            at: None,
+            author: Some("assistant".into()),
+            text: "the fix that worked".into(),
+            op: Default::default(),
+            sensitivity: None,
+            audience: vec![],
+        });
+        let (kept, dropped) = window_transcript_segments(all, 20_000);
+        assert!(dropped > 0, "expected truncation");
+        assert!(
+            kept.iter().any(|s| s.segment_key == "user-0"),
+            "missing first user: {:?}",
+            kept.iter().map(|s| &s.segment_key).collect::<Vec<_>>()
+        );
+        assert!(
+            kept.iter().any(|s| s.text.contains("the fix that worked")),
+            "missing final turn"
+        );
+        let total: usize = kept.iter().map(|s| s.text.len()).sum();
+        assert!(total <= 20_000, "window exceeded cap: {total}");
     }
 }
 

@@ -17,9 +17,12 @@ bind = "127.0.0.1:8765"
 # hash = "<sha256 hex from `hippo token create`>"
 # caps = ["read", "ingest", "record"]
 # read_scopes defaults to [] (fail closed). Set "*" or concrete globs explicitly.
+# Prefer /** for trees whose depth varies (code/<host>/<owner>/<repo>).
 # read_scopes = ["*"]
-# write_scopes = ["slack/*"]
+# write_scopes = ["slack/**", "code/**"]
 # max_sensitivity = "private"
+# When true, read ops require for_audience (or treat a missing one as public/internal only).
+# require_audience = true
 # Replica id. A scope owned by a different id rejects local writes with not_owner.
 # replica = "laptop"
 mcp_enabled = true

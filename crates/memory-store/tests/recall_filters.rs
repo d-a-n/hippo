@@ -266,3 +266,126 @@ fn scoped_recall_overfetches_past_foreign_hits() {
         response.hits
     );
 }
+
+#[test]
+fn scoped_recall_survives_hundreds_of_foreign_hits() {
+    let (_dir, vault) = vault();
+    for i in 0..250 {
+        MemoryRepository::write_memory(
+            &vault,
+            &decision_in_scope(
+                &format!("code-roo-{i}"),
+                "kangaroo crowds the index from code",
+                None,
+                None,
+                Some("code/acme/api"),
+            ),
+        )
+        .unwrap();
+    }
+    MemoryRepository::write_memory(
+        &vault,
+        &decision_in_scope(
+            "slack-roo",
+            "kangaroo lives only in slack",
+            None,
+            None,
+            Some("slack/platform"),
+        ),
+    )
+    .unwrap();
+
+    let response = MemoryRepository::recall(
+        &vault,
+        &RecallQuery {
+            query: "kangaroo".into(),
+            k: 3,
+            project: None,
+            labels: vec![NodeLabel::Decision],
+            as_of: None,
+            as_of_recorded: None,
+            include_superseded: false,
+            answer: false,
+            scopes: vec!["slack/**".into()],
+            sources: vec![],
+            tags: vec![],
+            since: None,
+            until: None,
+            for_audience: vec![],
+            max_sensitivity: None,
+        },
+        None,
+        &RetrievalConfig::default(),
+    )
+    .unwrap();
+    assert!(
+        response.hits.iter().any(|hit| hit.name == "slack-roo"),
+        "in-scope hit missing under foreign flood: {:?}",
+        response.hits
+    );
+}
+
+#[test]
+fn for_audience_filters_private_notes_in_search() {
+    use memory_core::Sensitivity;
+    let (_dir, vault) = vault();
+    for i in 0..80 {
+        let mut mem = decision_in_scope(
+            &format!("private-crowd-{i}"),
+            "secret kangaroo for alice",
+            None,
+            None,
+            Some("slack/dm"),
+        );
+        mem.sensitivity = Some(Sensitivity::Private);
+        mem.audience = vec!["slack:UA".into()];
+        MemoryRepository::write_memory(&vault, &mem).unwrap();
+    }
+    let mut visible = decision_in_scope(
+        "private-bob",
+        "secret kangaroo for bob",
+        None,
+        None,
+        Some("slack/dm"),
+    );
+    visible.sensitivity = Some(Sensitivity::Private);
+    visible.audience = vec!["slack:UB".into()];
+    MemoryRepository::write_memory(&vault, &visible).unwrap();
+
+    let response = MemoryRepository::recall(
+        &vault,
+        &RecallQuery {
+            query: "kangaroo".into(),
+            k: 3,
+            project: None,
+            labels: vec![NodeLabel::Decision],
+            as_of: None,
+            as_of_recorded: None,
+            include_superseded: false,
+            answer: false,
+            scopes: vec!["slack/**".into()],
+            sources: vec![],
+            tags: vec![],
+            since: None,
+            until: None,
+            for_audience: vec!["slack:UB".into()],
+            max_sensitivity: Some(Sensitivity::Private),
+        },
+        None,
+        &RetrievalConfig::default(),
+    )
+    .unwrap();
+    assert!(
+        response.hits.iter().any(|hit| hit.name == "private-bob"),
+        "audience-visible hit missing: {:?}",
+        response.hits
+    );
+    assert!(
+        response
+            .hits
+            .iter()
+            .all(|hit| hit.name == "private-bob" || hit.audience.iter().any(|a| a == "slack:UB")),
+        "{:?}",
+        response.hits
+    );
+}
