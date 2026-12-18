@@ -179,6 +179,14 @@ cargo test --workspace
 cargo test -p memory-eval --test offline_eval
 ```
 
+Enable the pre-commit hook (fmt check, clippy, workspace tests) once per clone:
+
+```bash
+./scripts/install-git-hooks
+```
+
+Skip a single commit with `SKIP_PRECOMMIT=1` or `git commit --no-verify`.
+
 Regenerate API / MCP / CLI / config docs after contract changes:
 
 ```bash

@@ -1468,7 +1468,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "memory-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1489,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "memory-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "pretty_assertions",
@@ -1504,7 +1504,7 @@ dependencies = [
 
 [[package]]
 name = "memory-dream"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1522,7 +1522,7 @@ dependencies = [
 
 [[package]]
 name = "memory-eval"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "memory-core",
@@ -1539,7 +1539,7 @@ dependencies = [
 
 [[package]]
 name = "memory-llm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "memory-core",
@@ -1553,7 +1553,7 @@ dependencies = [
 
 [[package]]
 name = "memory-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "bytes",
@@ -1578,7 +1578,7 @@ dependencies = [
 
 [[package]]
 name = "memory-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "memory-core",
