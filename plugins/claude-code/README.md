@@ -6,10 +6,9 @@ Long-term agent memory backed by your own [Hippo](https://github.com/d-a-n/hippo
 ## Requirements
 
 ```bash
-# install binary, init vault, start daemon
-cargo install --path crates/memory-cli   # or use a release binary
-hippo init ./memory-vault
-hippo serve --vault ./memory-vault
+# Homebrew starts the daemon and creates ~/.hippo/vault.
+# From source, or to run it in the foreground:
+hippo serve
 ```
 
 ## Install

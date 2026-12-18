@@ -44,6 +44,79 @@ class Hippo < Formula
     end
   end
 
+  # post_install runs inside Homebrew's sandbox, which cannot write to $HOME
+  # or talk to launchd/systemd. Leave a marker; caveats (and at_exit, for quiet
+  # installs) start the service from the unsandboxed brew process.
+  SERVICE_START_MARKER = HOMEBREW_PREFIX/"var/hippo/pending-service-start"
+
+  def post_install
+    (var/"hippo").mkpath
+    SERVICE_START_MARKER.write("")
+  end
+
+  service do
+    run [opt_bin/"hippo", "serve"]
+    keep_alive true
+    process_type :background
+    working_dir File.join(Dir.home, ".hippo")
+    log_path var/"log/hippo.log"
+    error_log_path var/"log/hippo.log"
+    environment_variables HIPPO_VAULT: File.join(Dir.home, ".hippo", "vault"),
+                          PATH: std_service_path_env
+  end
+
+  def caveats
+    vault = File.join(Dir.home, ".hippo", "vault")
+    if self.class.start_background_service
+      <<~EOS
+        Hippo is running on 127.0.0.1:8765 and will restart at login.
+        Vault: #{vault}
+      EOS
+    else
+      <<~EOS
+        Vault: #{vault}
+      EOS
+    end
+  end
+
+  def self.start_background_service
+    return false if @service_start_attempted
+
+    marker = SERVICE_START_MARKER
+    return false unless marker.file?
+    return false if service_start_sandboxed?
+
+    @service_start_attempted = true
+    marker.unlink
+
+    vault = File.join(Dir.home, ".hippo", "vault")
+    relate = File.join(vault, "relate.yaml")
+    ontology = File.join(vault, "ontology.yaml")
+    unless File.file?(relate) && File.file?(ontology)
+      bin = HOMEBREW_PREFIX/"opt/hippo/bin/hippo"
+      unless Kernel.system(bin.to_s, "init", vault)
+        warn "hippo: could not create vault at #{vault}"
+        return false
+      end
+    end
+
+    brew = ENV.fetch("HOMEBREW_BREW_FILE", "brew")
+    unless Kernel.system(brew, "services", "restart", "hippo")
+      warn "hippo: vault is at #{vault}, but the service did not start. Run: brew services start hippo"
+      return false
+    end
+    true
+  end
+
+  def self.service_start_sandboxed?
+    Pathname(File.join(Dir.home, ".hippo")).mkpath
+    false
+  rescue SystemCallError
+    true
+  end
+
+  at_exit { Hippo.start_background_service }
+
   test do
     assert_match version.to_s, shell_output("#{bin}/hippo --version")
   end

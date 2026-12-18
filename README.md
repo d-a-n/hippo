@@ -55,6 +55,8 @@ brew trust d-a-n/hippo   # required on Homebrew with tap trust enabled
 brew install hippo
 ```
 
+`brew install` creates a vault at `~/.hippo/vault` and starts Hippo in the background. The service listens on `127.0.0.1:8765` and restarts at login. Logs are in `$(brew --prefix)/var/log/hippo.log`. Stop or restart it with `brew services stop hippo` / `brew services restart hippo`.
+
 Update later with:
 
 ```bash
@@ -72,22 +74,23 @@ cargo install --locked --path crates/memory-cli
 
 ## Quick start
 
-```bash
-# create a Markdown vault
-hippo init ./memory-vault
+Homebrew already starts the daemon. From a source install, or to run it in the foreground:
 
-# run the daemon (REST + MCP on 127.0.0.1:8765)
-hippo serve --vault ./memory-vault
+```bash
+# creates ~/.hippo/vault if needed, then serves REST + MCP on 127.0.0.1:8765
+hippo serve
 
 # offline eval / regression gate
 hippo eval --compare evals/baseline.json
 ```
 
+Use another directory with `hippo init ./memory-vault` and `hippo serve --vault ./memory-vault`.
+
 Full walkthrough, concepts, integration, and generated API / MCP / CLI reference: **[d-a-n.github.io/hippo](https://d-a-n.github.io/hippo/)**.
 
 ## Agent plugins
 
-Hippo ships marketplace / installable plugins (same idea as [ai-memory](https://github.com/akitaonrails/ai-memory)): hooks + MCP + routing skills. Install the binary and start `hippo serve` first.
+Hippo ships marketplace / installable plugins (same idea as [ai-memory](https://github.com/akitaonrails/ai-memory)): hooks + MCP + routing skills. The daemon must be running (`brew install` starts it, or run `hippo serve`).
 
 | Agent | Install |
 |-------|---------|

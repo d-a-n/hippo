@@ -10,13 +10,14 @@ Top-level Hippo configuration (`hippo.toml` + `HIPPO_*` env overrides).
 Markdown vault settings.
 
 - **Type:** `VaultConfig`
-- **Default:** `{"path":"./memory-vault","markdown_body_properties":"body,grounds,alternatives,symptom,root_cause,fix,components,data_flow,rationale,examples,summary"}`
+- **Default:** `{"path":"~/.hippo/vault","markdown_body_properties":"body,grounds,alternatives,symptom,root_cause,fix,components,data_flow,rationale,examples,summary"}`
 
 Vault location and which frontmatter fields map to markdown body sections.
 
 ### `path`
 
 Path to the Markdown vault directory.
+Defaults to `~/.hippo/vault`. `hippo serve` creates it when missing.
 
 - **Type:** `string`
 - **Required:** yes

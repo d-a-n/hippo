@@ -21,12 +21,20 @@ cargo install --locked --path crates/memory-cli
 
 ## Create a vault and serve
 
+`brew install hippo` creates `~/.hippo/vault` and starts the daemon in the background (it restarts at login). From a source install, or to run it in the foreground:
+
+```bash
+hippo serve
+```
+
+That uses `~/.hippo/vault` and creates the directory when it is missing. The daemon listens on `127.0.0.1:8765` by default (REST under `/api/v1`, MCP at `/mcp`).
+
+A different directory:
+
 ```bash
 hippo init ./memory-vault
 hippo serve --vault ./memory-vault
 ```
-
-The daemon listens on `127.0.0.1:8765` by default (REST under `/api/v1`, MCP at `/mcp`).
 
 Optional config:
 
@@ -68,4 +76,4 @@ Install a marketplace plugin or run `hippo install-agent <name> --apply`, then k
 
 ## Where the vault lives
 
-By default notes live under `./memory-vault` (or `vault.path` in `hippo.toml`). RelateDB’s sidecar index is under `.relate/` inside that directory. Treat the Markdown files as the source of truth and commit them with Git when you enable `[git]`.
+By default notes live under `~/.hippo/vault` (or `vault.path` / `HIPPO_VAULT`). RelateDB’s sidecar index is under `.relate/` inside that directory. Treat the Markdown files as the source of truth and commit them with Git when you enable `[git]`.

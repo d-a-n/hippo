@@ -5,8 +5,8 @@ Long-term agent memory for Cursor (Grok Code) via a [Hippo](https://github.com/d
 ## Requirements
 
 ```bash
-hippo init ./memory-vault
-hippo serve --vault ./memory-vault
+# Homebrew starts the daemon and creates ~/.hippo/vault.
+hippo serve
 ```
 
 ## Install

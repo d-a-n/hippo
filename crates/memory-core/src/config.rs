@@ -30,6 +30,7 @@ pub struct Config {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct VaultConfig {
     /// Path to the Markdown vault directory.
+    /// Defaults to `~/.hippo/vault`. `hippo serve` creates it when missing.
     pub path: PathBuf,
     /// Comma-separated property names written as markdown body sections.
     #[serde(default = "default_body_props")]
@@ -44,7 +45,7 @@ fn default_body_props() -> String {
 impl Default for VaultConfig {
     fn default() -> Self {
         Self {
-            path: PathBuf::from("./memory-vault"),
+            path: PathBuf::from("~/.hippo/vault"),
             markdown_body_properties: default_body_props(),
         }
     }
@@ -309,7 +310,12 @@ impl Config {
             Config::default()
         };
         cfg.apply_env();
+        cfg.expand_paths();
         Ok(cfg)
+    }
+
+    pub fn expand_paths(&mut self) {
+        self.vault.path = expand_home(&self.vault.path);
     }
 
     pub fn apply_env(&mut self) {
@@ -366,6 +372,31 @@ impl Config {
     }
 }
 
+fn home_dir() -> Option<PathBuf> {
+    ["HOME", "USERPROFILE"].into_iter().find_map(|key| {
+        let value = std::env::var_os(key)?;
+        if value.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(value))
+        }
+    })
+}
+
+fn expand_home(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if text == "~" {
+        return home_dir().unwrap_or_else(|| path.to_path_buf());
+    }
+    let Some(rest) = text.strip_prefix("~/") else {
+        return path.to_path_buf();
+    };
+    match home_dir() {
+        Some(home) => home.join(rest),
+        None => path.to_path_buf(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,5 +406,19 @@ mod tests {
         let c = Config::default();
         assert!(c.validate().is_ok());
         assert_eq!(c.server.bind, "127.0.0.1:8765");
+        assert_eq!(c.vault.path, PathBuf::from("~/.hippo/vault"));
+    }
+
+    #[test]
+    fn tilde_vault_path_expands_to_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("hippo.toml");
+        std::fs::write(&cfg_path, "[vault]\npath = \"~/hippo-test-vault\"\n").unwrap();
+        let cfg = Config::load(Some(&cfg_path)).unwrap();
+        let home = std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .or_else(|| std::env::var_os("USERPROFILE").filter(|h| !h.is_empty()))
+            .expect("HOME or USERPROFILE");
+        assert_eq!(cfg.vault.path, PathBuf::from(home).join("hippo-test-vault"));
     }
 }

@@ -30,7 +30,7 @@ pub(crate) struct Cli {
 pub(crate) enum Commands {
     /// Create a new Markdown vault at <path>
     Init { path: PathBuf },
-    /// Run the REST + MCP daemon
+    /// Run the REST + MCP daemon (default vault: ~/.hippo/vault, created if missing)
     Serve {
         #[arg(long)]
         vault: Option<PathBuf>,
@@ -153,6 +153,8 @@ async fn main() -> Result<()> {
             println!("initialized vault at {}", path.display());
         }
         Commands::Serve { vault, bind } => {
+            let cfg = load_config(cli.config.as_deref(), vault.as_deref())?;
+            ensure_vault(&cfg.vault.path)?;
             let (cfg, state) = build_state(cli.config.as_deref(), vault.as_deref())?;
             let bind = bind.unwrap_or_else(|| cfg.server.bind.clone());
             memory_server::serve(state, &bind)
@@ -278,10 +280,20 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
+fn ensure_vault(path: &Path) -> Result<()> {
+    if path.join("relate.yaml").is_file() && path.join("ontology.yaml").is_file() {
+        return Ok(());
+    }
+    init_vault(path).map_err(anyhow::Error::msg)?;
+    eprintln!("initialized vault at {}", path.display());
+    Ok(())
+}
+
 fn load_config(path: Option<&std::path::Path>, vault: Option<&std::path::Path>) -> Result<Config> {
     let mut cfg = Config::load(path).map_err(anyhow::Error::msg)?;
     if let Some(v) = vault {
         cfg.vault.path = v.to_path_buf();
+        cfg.expand_paths();
     }
     cfg.validate().map_err(anyhow::Error::msg)?;
     Ok(cfg)

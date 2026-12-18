@@ -22,8 +22,8 @@ Catalogs at the repo root:
 ## Requirements
 
 ```bash
-hippo init ./memory-vault
-hippo serve --vault ./memory-vault
+# Homebrew install already serves ~/.hippo/vault in the background.
+hippo serve
 ```
 
 Without the binary/daemon, hooks print a one-line hint and never block the agent.

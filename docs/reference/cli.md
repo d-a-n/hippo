@@ -30,7 +30,7 @@ Hippo — long-term agent memory on RelateDB
 ###### **Subcommands:**
 
 * `init` — Create a new Markdown vault at <path>
-* `serve` — Run the REST + MCP daemon
+* `serve` — Run the REST + MCP daemon (default vault: ~/.hippo/vault, created if missing)
 * `mcp-bridge` — Forward stdio JSON-RPC to the server's POST /mcp endpoint
 * `hook` — Coding-agent session hooks (plugin launcher entry: `hippo hook run`)
 * `dream` — Run a dream / consolidation pass
@@ -60,7 +60,7 @@ Create a new Markdown vault at <path>
 
 ## `hippo serve`
 
-Run the REST + MCP daemon
+Run the REST + MCP daemon (default vault: ~/.hippo/vault, created if missing)
 
 **Usage:** `hippo serve [OPTIONS]`
 

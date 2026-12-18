@@ -5,12 +5,12 @@ Day-to-day CLI workflows once Hippo is installed. Full flag reference: [CLI](../
 ## Init and serve
 
 ```bash
-hippo init ./memory-vault
-hippo serve --vault ./memory-vault
+hippo serve
 # or: hippo serve --bind 127.0.0.1:8765
+# custom directory: hippo init ./memory-vault && hippo serve --vault ./memory-vault
 ```
 
-`hippo status` and `hippo doctor` inspect the vault, config, and LLM wiring without starting a long-lived process.
+With no `--vault` and no `HIPPO_VAULT`, the daemon uses `~/.hippo/vault` and creates it when it is missing. A Homebrew install starts this as a background service. `hippo status` and `hippo doctor` inspect the vault, config, and LLM wiring without starting a long-lived process.
 
 ## Configuration
 
