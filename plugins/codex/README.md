@@ -4,7 +4,7 @@ Long-term agent memory backed by your own [Hippo](https://github.com/d-a-n/hippo
 
 ## Requirements
 
-Install the `hippo` binary and start `hippo serve` first (default `http://127.0.0.1:8765`).
+`brew install hippo` starts the daemon on `http://127.0.0.1:8765` with vault `~/.hippo/vault`. From source, run `hippo serve`.
 
 ## Install
 

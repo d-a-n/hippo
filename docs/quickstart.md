@@ -1,6 +1,6 @@
 # Quick start
 
-Install the binary, create a vault, start the daemon, then recall or record through REST or MCP.
+Install Hippo, then recall or record through REST or MCP. A Homebrew install creates `~/.hippo/vault` and starts the daemon for you.
 
 ## Install
 
@@ -19,9 +19,16 @@ brew install hippo
 cargo install --locked --path crates/memory-cli
 ```
 
-## Create a vault and serve
+## Daemon
 
-`brew install hippo` creates `~/.hippo/vault` and starts the daemon in the background (it restarts at login). From a source install, or to run it in the foreground:
+`brew install hippo` creates `~/.hippo/vault` and starts the daemon in the background. It restarts at login. Logs are in `$(brew --prefix)/var/log/hippo.log`.
+
+```bash
+brew services restart hippo
+brew services stop hippo
+```
+
+From a source install, or to run it in the foreground:
 
 ```bash
 hippo serve
@@ -72,7 +79,7 @@ curl -s -X POST http://127.0.0.1:8765/api/v1/memories \
 
 ## Wire an agent
 
-Install a marketplace plugin or run `hippo install-agent <name> --apply`, then keep `hippo serve` running. See [Integration](guides/integration.md) and the [plugins README](https://github.com/d-a-n/hippo/blob/main/plugins/README.md).
+Install a marketplace plugin or run `hippo install-agent <name> --apply`. Plugins talk to the daemon on `127.0.0.1:8765` (already running after `brew install`, or start it with `hippo serve`). See [Integration](guides/integration.md) and the [plugins README](https://github.com/d-a-n/hippo/blob/main/plugins/README.md).
 
 ## Where the vault lives
 

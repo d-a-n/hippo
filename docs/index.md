@@ -17,3 +17,15 @@ Hippo turns decisions, gotchas, architecture notes, and standards into a shared 
 - **Agent-native** — REST, Streamable HTTP MCP, stdio bridge, and session hooks
 
 Built on [RelateDB](https://relatedb.ai) — one compiled Rust binary, no external database server.
+
+## Install
+
+On macOS and Linux, Homebrew creates the vault at `~/.hippo/vault` and runs Hippo in the background. It listens on `127.0.0.1:8765` and starts again at login.
+
+```bash
+brew tap d-a-n/hippo https://github.com/d-a-n/hippo
+brew trust d-a-n/hippo
+brew install hippo
+```
+
+Details, source installs, and a custom vault path: [Quick start](quickstart.md).

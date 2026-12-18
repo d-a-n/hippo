@@ -21,13 +21,10 @@ Catalogs at the repo root:
 
 ## Requirements
 
-```bash
-# Homebrew install already serves ~/.hippo/vault in the background.
-hippo serve
-```
+`brew install hippo` serves `~/.hippo/vault` in the background on `http://127.0.0.1:8765`. From source, run `hippo serve`.
 
 Without the binary/daemon, hooks print a one-line hint and never block the agent.
-MCP tools need `hippo serve` (or `hippo mcp-bridge`).
+MCP tools need that daemon (or `hippo mcp-bridge` pointed at it).
 
 ## What each plugin includes
 

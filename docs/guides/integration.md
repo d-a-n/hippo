@@ -36,7 +36,7 @@ Hosts that only speak stdio:
 hippo mcp-bridge --url http://127.0.0.1:8765
 ```
 
-The bridge forwards stdin JSON-RPC to `POST /mcp` on the daemon. The daemon must already be running (`hippo serve`).
+The bridge forwards stdin JSON-RPC to `POST /mcp` on the daemon. The daemon must already be running. `brew install hippo` starts it as a background service; a source install uses `hippo serve`. Both default to `~/.hippo/vault`.
 
 ## Session hooks
 

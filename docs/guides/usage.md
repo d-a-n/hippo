@@ -2,7 +2,18 @@
 
 Day-to-day CLI workflows once Hippo is installed. Full flag reference: [CLI](../reference/cli.md).
 
-## Init and serve
+## Service and serve
+
+A Homebrew install runs Hippo as a login service against `~/.hippo/vault`:
+
+```bash
+brew services restart hippo
+brew services stop hippo
+```
+
+Logs: `$(brew --prefix)/var/log/hippo.log`.
+
+From a source install, or to run in the foreground:
 
 ```bash
 hippo serve
@@ -10,7 +21,7 @@ hippo serve
 # custom directory: hippo init ./memory-vault && hippo serve --vault ./memory-vault
 ```
 
-With no `--vault` and no `HIPPO_VAULT`, the daemon uses `~/.hippo/vault` and creates it when it is missing. A Homebrew install starts this as a background service. `hippo status` and `hippo doctor` inspect the vault, config, and LLM wiring without starting a long-lived process.
+With no `--vault` and no `HIPPO_VAULT`, the daemon uses `~/.hippo/vault` and creates it when it is missing. `hippo status` and `hippo doctor` inspect the vault, config, and LLM wiring without starting a long-lived process.
 
 ## Configuration
 
@@ -37,10 +48,12 @@ curl -s 'http://127.0.0.1:8765/api/v1/decisions?project=hippo&limit=20'
 Without the daemon, you can still run local vault ops:
 
 ```bash
-hippo hook session-start --project hippo --vault ./memory-vault
-hippo dream --vault ./memory-vault --dry-run
-hippo sync --vault ./memory-vault --message "checkpoint"
+hippo hook session-start --project hippo
+hippo dream --dry-run
+hippo sync --message "checkpoint"
 ```
+
+Those commands use `~/.hippo/vault` unless you pass `--vault` or `HIPPO_VAULT`.
 
 ## Dream and sync
 
@@ -60,7 +73,7 @@ hippo install-agent opencode --apply
 # marketplace installers: see plugins/README.md
 ```
 
-Plugins expect `hippo serve` (or `hippo mcp-bridge` pointing at it). Details: [Integration](integration.md).
+Plugins expect the daemon on `127.0.0.1:8765` (`brew services` after a Homebrew install, or `hippo serve`). Details: [Integration](integration.md).
 
 ## Offline eval
 

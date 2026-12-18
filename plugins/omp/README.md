@@ -4,7 +4,7 @@ Long-term agent memory for [OMP](https://omp.sh).
 
 ## Requirements
 
-`hippo` on `PATH` and `hippo serve` running (default `http://127.0.0.1:8765`).
+`hippo` on `PATH` and the daemon on `http://127.0.0.1:8765` (`brew install hippo` starts it; otherwise `hippo serve`). Vault: `~/.hippo/vault`.
 
 ## Install
 
