@@ -8,9 +8,29 @@ path = "~/.hippo/vault"
 
 [server]
 bind = "127.0.0.1:8765"
+# Plaintext admin bearer. Named tokens below are stored as SHA-256 hashes.
 # auth_token = "change-me"
+# Required when bind is not loopback (127.0.0.1, localhost, ::1),
+# unless [[server.tokens]] has at least one hash.
+# [[server.tokens]]
+# name = "eve"
+# hash = "<sha256 hex from `hippo token create`>"
+# caps = ["read", "ingest", "record"]
+# read_scopes defaults to [] (fail closed). Set "*" or concrete globs explicitly.
+# Prefer /** for trees whose depth varies (code/<host>/<owner>/<repo>).
+# read_scopes = ["*"]
+# write_scopes = ["slack/**", "code/**"]
+# max_sensitivity = "private"
+# When true, read ops require for_audience (or treat a missing one as public/internal only).
+# require_audience = true
+# Replica id. A scope owned by a different id rejects local writes with not_owner.
+# replica = "laptop"
 mcp_enabled = true
 session_brief_max_chars = 6000
+# Browser origins allowed to call the daemon. Empty means no cross-origin allowlist.
+# cors_origins = ["http://127.0.0.1:3000"]
+# Extra Host names, compared without a port. Loopback and the bind host are always allowed.
+# allowed_hosts = ["hippo.internal"]
 
 [llm]
 # OpenAI-compatible
@@ -40,9 +60,17 @@ branch = "main"
 rrf_constant = 60.0
 vector_weight = 0.7
 fulltext_weight = 0.3
+# Applied to pinned notes and to authority_labels. Active status alone is not a boost.
 authority_boost = 1.15
+authority_labels = ["standard"]
 
 [log]
 # When true (or HIPPO_VERBOSE=1), write debug logs to ~/.hippo/logs
 # (daily files hippo.YYYY-MM-DD, keep 7 days). RUST_LOG still overrides the filter.
 verbose = false
+
+[redaction]
+# Replace token-shaped strings before persist, embed, and model calls.
+enabled = true
+# extra = ["\\bsuper-secret-[0-9]{8}\\b"]
+# entropy_min_len = 40

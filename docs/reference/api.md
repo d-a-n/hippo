@@ -2,7 +2,7 @@
 
 Interactive OpenAPI reference for Hippo’s HTTP surface. Schemas are generated from the same Rust types as the MCP tools — do not edit `openapi.json` by hand.
 
-**Auth:** optional bearer token. When `server.auth_token` (or `HIPPO_AUTH_TOKEN`) is set, send `Authorization: Bearer <token>` on every route except `/healthz`.
+**Auth:** bearer token. When `server.auth_token` (or `HIPPO_AUTH_TOKEN`) is set, send `Authorization: Bearer <token>` on every route except `/healthz` and `/readyz`. A non-loopback bind requires a token. The daemon accepts a loopback `Host`, the bind host, or `server.allowed_hosts`. Cross-origin browser calls need an entry in `server.cors_origins`.
 
 **Base URL:** `http://127.0.0.1:8765` (local daemon).
 

@@ -34,7 +34,7 @@ Comma-separated property names written as markdown body sections.
 HTTP daemon bind address, auth, and MCP.
 
 - **Type:** `ServerConfig`
-- **Default:** `{"bind":"127.0.0.1:8765","auth_token":null,"mcp_enabled":true,"session_brief_max_chars":6000}`
+- **Default:** `{"bind":"127.0.0.1:8765","auth_token":null,"mcp_enabled":true,"session_brief_max_chars":6000,"cors_origins":[],"allowed_hosts":[],"tokens":[],"replica":""}`
 
 REST + MCP daemon settings.
 
@@ -47,7 +47,8 @@ Bind address, e.g. `127.0.0.1:8765`.
 
 ### `auth_token`
 
-Optional bearer token; when set, all routes except `/healthz` require `Authorization: Bearer …`.
+Bearer token. When set, every route except `/healthz` requires `Authorization: Bearer …`.
+Required when `bind` is not a loopback address.
 
 - **Type:** `string | null`
 - **Default:** `null`
@@ -65,6 +66,35 @@ Max characters for session-start briefs.
 
 - **Type:** `integer`
 - **Default:** `6000`
+
+### `cors_origins`
+
+Browser origins allowed to call the daemon. Empty sends no cross-origin allowlist.
+
+- **Type:** `array<string>`
+- **Default:** `[]`
+
+### `allowed_hosts`
+
+Extra `Host` names accepted besides loopback (`localhost`, `127.0.0.1`, `::1`) and `bind`.
+Compared without a port, case-insensitively.
+
+- **Type:** `array<string>`
+- **Default:** `[]`
+
+### `tokens`
+
+Named bearer tokens, stored as SHA-256 hashes. Re-read when the config file changes.
+
+- **Type:** `array<TokenConfig>`
+- **Default:** `[]`
+
+### `replica`
+
+This vault's replica id. When a scope's `owner` is a different id, local writes return `not_owner`.
+
+- **Type:** `string`
+- **Default:** `""`
 
 ## `llm`
 
@@ -238,7 +268,7 @@ Branch name.
 Hybrid retrieval weights.
 
 - **Type:** `RetrievalConfig`
-- **Default:** `{"rrf_constant":60.0,"vector_weight":0.7,"fulltext_weight":0.3,"authority_boost":1.15}`
+- **Default:** `{"rrf_constant":60.0,"vector_weight":0.7,"fulltext_weight":0.3,"authority_boost":1.15,"authority_labels":["standard","decision","architecture","gotcha","fact","concept"],"default_labels":[]}`
 
 Hybrid retrieval fusion weights.
 
@@ -265,10 +295,25 @@ Weight for the full-text channel.
 
 ### `authority_boost`
 
-Multiplier applied to pinned / authoritative memories.
+Multiplier applied to pinned memories and to labels in `authority_labels`.
 
 - **Type:** `number`
 - **Default:** `1.15`
+
+### `authority_labels`
+
+Labels that receive `authority_boost` even when they are not pinned.
+Matched case-insensitively. Defaults to curated memory labels (not episode).
+
+- **Type:** `array<string>`
+- **Default:** `["standard","decision","architecture","gotcha","fact","concept"]`
+
+### `default_labels`
+
+Default recall labels when the query omits `labels`. Empty uses the built-in set.
+
+- **Type:** `array<string>`
+- **Default:** `[]`
 
 ## `log`
 
@@ -287,4 +332,34 @@ and raise the default filter from `info` to `debug`. Override with `HIPPO_VERBOS
 
 - **Type:** `boolean`
 - **Default:** `false`
+
+## `redaction`
+
+Secret redaction applied before persist, embed, and model calls.
+
+- **Type:** `RedactionConfig`
+- **Default:** `{"enabled":true,"extra":[],"entropy_min_len":40}`
+
+Patterns replaced with `<redacted:kind>` before text is stored or sent to a model.
+
+### `enabled`
+
+Built-in token patterns run when this is true.
+
+- **Type:** `boolean`
+- **Default:** `true`
+
+### `extra`
+
+Additional regexes. Each match is replaced with `<redacted:custom>`.
+
+- **Type:** `array<string>`
+- **Default:** `[]`
+
+### `entropy_min_len`
+
+Minimum length of a high-entropy token to redact. `0` disables the entropy rule.
+
+- **Type:** `integer`
+- **Default:** `40`
 

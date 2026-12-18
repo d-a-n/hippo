@@ -143,6 +143,7 @@ struct DecisionRow {
     grounds: String,
     slot: Option<String>,
     decided_at: Option<String>,
+    scope: String,
 }
 
 impl DecisionRow {
@@ -174,10 +175,19 @@ impl DecisionRow {
             supersedes: Some(supersedes.to_string()),
             supersede_reason: Some(reason.to_string()),
             slot: self.slot.clone(),
-            pinned: false,
+            pinned: None,
             status: None,
             valid_from: None,
+            expires_at: None,
             embedding: None,
+            scope: Some(self.scope.clone()),
+            expected_revision: None,
+            create_only: false,
+            append_sections: Default::default(),
+            tags: vec![],
+            derived_from: None,
+            sensitivity: None,
+            audience: vec![],
         }
     }
 }
@@ -293,6 +303,23 @@ impl DreamEngine {
                 report.cancelled = true;
                 return Ok(());
             }
+            let extraction = access.access(|vault| {
+                let scope =
+                    MemoryRepository::note_trust(vault, &ep_name)?.and_then(|(_, _, scope)| scope);
+                match scope {
+                    Some(scope) => MemoryRepository::scope_extraction(vault, &scope),
+                    None => Ok("server".into()),
+                }
+            })?;
+            if extraction != "server" {
+                access
+                    .access(|vault| MemoryRepository::mark_episode_consolidated(vault, &ep_name))?;
+                report.notes.push(format!(
+                    "{ep_name} extraction is {extraction}; dream left it for the client"
+                ));
+                continue;
+            }
+            let (body, _) = memory_core::redact(&body, &self.config().redaction);
             let user = fence_untrusted(
                 &format!("episode:{ep_name}"),
                 &truncate_chars(&body, MAX_EPISODE_CHARS),
@@ -311,10 +338,28 @@ impl DreamEngine {
                     continue;
                 }
             };
-            let writes = parse_distilled(&value, &ep_name);
+            let mut writes = parse_distilled(&value, &ep_name);
+            let redaction = self.config().redaction.clone();
+            let replica = self.config().server.replica.clone();
             let res = access.access(|vault| {
-                for w in &writes {
-                    MemoryRepository::write_memory(vault, w)?;
+                if let Some((sensitivity, audience, scope)) =
+                    MemoryRepository::note_trust(vault, &ep_name)?
+                {
+                    for write in &mut writes {
+                        write.sensitivity = Some(sensitivity);
+                        if write.audience.is_empty() {
+                            write.audience = audience.clone();
+                        }
+                        if write.scope.is_none() {
+                            write.scope = scope.clone();
+                        }
+                    }
+                }
+                for write in &writes {
+                    if let Some(scope) = write.scope.clone() {
+                        MemoryRepository::claim_scope(vault, &scope, &replica)?;
+                    }
+                    MemoryRepository::write_memory_with(vault, write, &redaction, false)?;
                 }
                 MemoryRepository::mark_episode_consolidated(vault, &ep_name)
             });
@@ -366,7 +411,11 @@ impl DreamEngine {
                 report.cancelled = true;
                 break;
             }
-            let texts: Vec<String> = chunk.iter().map(|(_, _, t)| t.clone()).collect();
+            let redaction = self.config().redaction.clone();
+            let texts: Vec<String> = chunk
+                .iter()
+                .map(|(_, _, text)| memory_core::redact(text, &redaction).0)
+                .collect();
             let embs = match self.llm.embed(&texts).await {
                 Ok(e) if e.len() == chunk.len() => e,
                 Ok(_) => {
@@ -418,7 +467,10 @@ impl DreamEngine {
         let embeddings = self.embed_decisions(&decisions, report).await;
 
         // 1) slot clusters
-        let slots: Vec<Option<String>> = decisions.iter().map(|d| d.slot.clone()).collect();
+        let slots: Vec<Option<String>> = decisions
+            .iter()
+            .map(|d| d.slot.as_ref().map(|slot| format!("{}::{slot}", d.scope)))
+            .collect();
         let mut clusters: Vec<(Vec<usize>, ClusterKind)> = group_by_key(&slots)
             .into_iter()
             .map(|g| (g, ClusterKind::Slot))
@@ -431,16 +483,22 @@ impl DreamEngine {
         // 2) embedding clusters among the rest
         let mut cluster_of: BTreeMap<usize, usize> = BTreeMap::new();
         if let Some(embs) = &embeddings {
-            let rest: Vec<usize> = (0..decisions.len())
-                .filter(|i| !in_slot.contains(i))
-                .collect();
-            let vecs: Vec<Vec<f32>> = rest.iter().map(|&i| embs[i].clone()).collect();
+            let mut by_scope: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+            for (i, decision) in decisions.iter().enumerate() {
+                if in_slot.contains(&i) {
+                    continue;
+                }
+                by_scope.entry(decision.scope.clone()).or_default().push(i);
+            }
             let eps = (1.0 - dcfg.contradiction_band_max).clamp(0.0, 2.0) as f32;
-            for g in dbscan_cosine(&vecs, eps, 2) {
-                clusters.push((
-                    g.into_iter().map(|k| rest[k]).collect(),
-                    ClusterKind::Embedding,
-                ));
+            for group in by_scope.values() {
+                let vecs: Vec<Vec<f32>> = group.iter().map(|&i| embs[i].clone()).collect();
+                for g in dbscan_cosine(&vecs, eps, 2) {
+                    clusters.push((
+                        g.into_iter().map(|k| group[k]).collect(),
+                        ClusterKind::Embedding,
+                    ));
+                }
             }
         }
         for (ci, (g, _)) in clusters.iter().enumerate() {
@@ -459,6 +517,9 @@ impl DreamEngine {
             let mut pairs = 0usize;
             for i in 0..n {
                 for j in (i + 1)..n {
+                    if decisions[i].scope != decisions[j].scope {
+                        continue;
+                    }
                     if cluster_of.contains_key(&i) && cluster_of.get(&i) == cluster_of.get(&j) {
                         continue;
                     }
@@ -643,6 +704,7 @@ impl DreamEngine {
             grounds: newest.grounds.clone(),
             slot: rows.iter().rev().find_map(|r| r.slot.clone()),
             decided_at: newest.decided_at.clone(),
+            scope: newest.scope.clone(),
         };
         let olds: Vec<&&DecisionRow> = rows.iter().filter(|r| r.name != name).collect();
         access.access(|vault| {
@@ -665,7 +727,7 @@ fn load_active_decisions(vault: &Vault) -> Result<Vec<DecisionRow>> {
         vault,
         "MATCH (n:Decision) WHERE n.closedAt IS NULL \
          RETURN n.name AS name, n.title AS title, n.body AS body, n.grounds AS grounds, \
-                n.slot AS slot, n.decidedAt AS decidedAt \
+                n.slot AS slot, n.decidedAt AS decidedAt, n.scope AS scope \
          ORDER BY n.recordedAt ASC, n.name ASC",
         BTreeMap::new(),
     )?;
@@ -685,6 +747,7 @@ fn load_active_decisions(vault: &Vault) -> Result<Vec<DecisionRow>> {
                         grounds: s(r, "grounds").unwrap_or_default(),
                         slot: s(r, "slot").filter(|x| !x.trim().is_empty()),
                         decided_at: s(r, "decidedAt"),
+                        scope: s(r, "scope").unwrap_or_else(|| "default".into()),
                     })
                 })
                 .collect()
@@ -778,10 +841,19 @@ fn parse_distilled(v: &Value, episode: &str) -> Vec<MemoryWrite> {
                 supersedes: None,
                 supersede_reason: None,
                 slot,
-                pinned: false,
+                pinned: None,
                 status: None,
                 valid_from: None,
+                expires_at: None,
                 embedding: None,
+                scope: None,
+                expected_revision: None,
+                create_only: false,
+                append_sections: Default::default(),
+                tags: vec![],
+                derived_from: None,
+                sensitivity: None,
+                audience: vec![],
             });
         }
     }
@@ -961,6 +1033,13 @@ mod tests {
             started_at: None,
             ended_at: None,
             extract_now: false,
+            external_id: None,
+            scope: None,
+            source_ref: None,
+            segments: vec![],
+            mode: Default::default(),
+            sensitivity: None,
+            audience: vec![],
         }
     }
 
@@ -998,7 +1077,7 @@ mod tests {
         assert!(!report.cancelled);
         let pending = MemoryRepository::unconsolidated_episodes(&vault).unwrap();
         assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].0, ep);
+        assert_eq!(pending[0].0, ep.episode);
         let counts = MemoryRepository::node_counts(&vault).unwrap();
         assert!(counts.get("Decision").copied().unwrap_or(0) == 0);
     }

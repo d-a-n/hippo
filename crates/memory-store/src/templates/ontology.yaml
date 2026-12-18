@@ -70,7 +70,7 @@ nodes:
     properties:
       name: {type: STRING, key: true}
       title: {type: STRING}
-      scope: {type: STRING}
+      appliesTo: {type: STRING}
       category: {type: STRING}
       status: {type: STRING}
       body: {type: STRING}
@@ -96,4 +96,160 @@ nodes:
       idempotencyKey: {type: STRING}
       body: {type: STRING}
       summary: {type: STRING}
-relationships: {}
+  Concept:
+    label: Concept
+    description: A named idea imported from a source vault, such as an ai-memory concept page.
+    properties:
+      name: {type: STRING, key: true}
+      title: {type: STRING}
+      body: {type: STRING}
+      pinned: {type: BOOLEAN}
+  Meta:
+    label: Meta
+    description: Vault bookkeeping. One note holds the change sequence.
+    properties:
+      name: {type: STRING, key: true}
+      body: {type: STRING}
+  Chunk:
+    label: Chunk
+    description: A derived segment of an episode, rebuilt by hippo reindex and gitignored.
+    properties:
+      name: {type: STRING, key: true}
+      body: {type: STRING}
+      title: {type: STRING}
+  Tombstone:
+    label: Tombstone
+    description: A delete that stays on the change feed after the note is gone.
+    properties:
+      name: {type: STRING, key: true}
+      targetId: {type: STRING}
+      body: {type: STRING}
+  Scope:
+    label: Scope
+    description: A namespace for memories. The file key of other notes includes this path.
+    properties:
+      name: {type: STRING, key: true}
+      path: {type: STRING}
+      slug: {type: STRING}
+      body: {type: STRING}
+relationships:
+  in_scope_decision:
+    type: IN_SCOPE
+    from: {node: Decision}
+    to: {node: Scope}
+  in_scope_episode:
+    type: IN_SCOPE
+    from: {node: Episode}
+    to: {node: Scope}
+  in_scope_concept:
+    type: IN_SCOPE
+    from: {node: Concept}
+    to: {node: Scope}
+  from_episode_decision:
+    type: FROM_EPISODE
+    from: {node: Decision}
+    to: {node: Episode}
+  from_episode_fact:
+    type: FROM_EPISODE
+    from: {node: Fact}
+    to: {node: Episode}
+  from_episode_concept:
+    type: FROM_EPISODE
+    from: {node: Concept}
+    to: {node: Episode}
+  from_episode_chunk:
+    type: FROM_EPISODE
+    from: {node: Chunk}
+    to: {node: Episode}
+  in_scope_chunk:
+    type: IN_SCOPE
+    from: {node: Chunk}
+    to: {node: Scope}
+  merged_into_person:
+    type: MERGED_INTO
+    from: {node: Person}
+    to: {node: Person}
+  merged_into_person_b:
+    type: MERGED_INTO
+    from: {node: Person}
+    to: {node: Person}
+  supersedes_decision:
+    type: SUPERSEDES
+    from: {node: Decision}
+    to: {node: Decision}
+  supersedes_fact:
+    type: SUPERSEDES
+    from: {node: Fact}
+    to: {node: Fact}
+  in_project_decision:
+    type: IN_PROJECT
+    from: {node: Decision}
+    to: {node: Project}
+  in_project_episode:
+    type: IN_PROJECT
+    from: {node: Episode}
+    to: {node: Project}
+  about_decision:
+    type: ABOUT
+    from: {node: Decision}
+    to: {node: Topic}
+  about_architecture:
+    type: ABOUT
+    from: {node: Architecture}
+    to: {node: Topic}
+  mentions_person:
+    type: MENTIONS
+    from: {node: Episode}
+    to: {node: Person}
+  mentions_topic:
+    type: MENTIONS
+    from: {node: Episode}
+    to: {node: Topic}
+  decided_by_decision:
+    type: DECIDED_BY
+    from: {node: Decision}
+    to: {node: Person}
+  decided_by_fact:
+    type: DECIDED_BY
+    from: {node: Fact}
+    to: {node: Person}
+  authored_by_episode:
+    type: AUTHORED_BY
+    from: {node: Episode}
+    to: {node: Person}
+  authored_by_decision:
+    type: AUTHORED_BY
+    from: {node: Decision}
+    to: {node: Person}
+  contradicts_decision:
+    type: CONTRADICTS
+    from: {node: Decision}
+    to: {node: Decision}
+  contradicts_fact:
+    type: CONTRADICTS
+    from: {node: Fact}
+    to: {node: Fact}
+  causes_gotcha:
+    type: CAUSES
+    from: {node: Decision}
+    to: {node: Gotcha}
+  causes_fact:
+    type: CAUSES
+    from: {node: Fact}
+    to: {node: Fact}
+  fixes_gotcha:
+    type: FIXES
+    from: {node: Gotcha}
+    to: {node: Gotcha}
+  fixes_decision:
+    type: FIXES
+    from: {node: Decision}
+    to: {node: Gotcha}
+  relates_decision:
+    type: RELATES_TO
+    from: {node: Decision}
+    to: {node: Decision}
+  relates_fact:
+    type: RELATES_TO
+    from: {node: Fact}
+    to: {node: Fact}

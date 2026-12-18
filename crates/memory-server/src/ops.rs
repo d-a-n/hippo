@@ -3,15 +3,49 @@
 use crate::AppState;
 use chrono::{DateTime, Duration, Utc};
 use memory_core::{
-    fence_untrusted, DreamReport, DreamRequest, EpisodeInput, EpisodeSource, Error, MemoryWrite,
-    NodeLabel, RecallHit, RecallQuery, RecallResponse, Result, SessionBrief, StatusResponse,
-    TimelineItem, TimelineQuery,
+    fence_untrusted, note_visible, redact_owned, resolve_scope, Access, Capability, ChangeRecord,
+    DreamReport, DreamRequest, EpisodeInput, EpisodeRecord, EpisodeSource, EpisodeWriteResult,
+    Error, ExportedNote, ImportReport, MemoryWrite, NodeLabel, NodeRef, RecallHit, RecallQuery,
+    RecallResponse, RecordedMemory, Result, ScopeInfo, ScopeUpdate, Sensitivity, SessionBrief,
+    StatusResponse, TimelineItem, TimelineQuery,
 };
 use memory_store::{MemoryRepository, Vault};
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
+
+tokio::task_local! {
+    static CURRENT_ACCESS: Access;
+}
+
+/// Run `fut` as `access`. Repository calls outside a request stay unrestricted.
+pub async fn with_access<T>(access: Access, fut: impl std::future::Future<Output = T>) -> T {
+    CURRENT_ACCESS.scope(access, fut).await
+}
+
+fn caller() -> Access {
+    CURRENT_ACCESS
+        .try_with(|access| access.clone())
+        .unwrap_or_else(|_| Access::unrestricted())
+}
+
+pub fn tool_allowed(name: &str) -> bool {
+    let cap = match name {
+        "memory_ingest_episode" => Capability::Ingest,
+        "memory_record" | "memory_link" => Capability::Record,
+        "memory_dream" | "memory_sync" | "memory_cypher_read" => Capability::Admin,
+        "memory_feedback" => Capability::Feedback,
+        _ => Capability::Read,
+    };
+    caller().allows(cap)
+}
+
+fn guard(cap: Capability) -> Result<Access> {
+    let access = caller();
+    access.authorize(cap)?;
+    Ok(access)
+}
 
 impl AppState {
     /// Run a blocking vault operation off the async runtime.
@@ -30,13 +64,19 @@ impl AppState {
         let started = Instant::now();
         let counts = self.blocking(MemoryRepository::node_counts).await?;
         let cfg = self.coordinator.config();
+        let access = caller();
         let resp = StatusResponse {
             version: env!("CARGO_PKG_VERSION").to_string(),
-            vault_path: cfg.vault.path.display().to_string(),
+            vault_path: access
+                .allows(Capability::Admin)
+                .then(|| cfg.vault.path.display().to_string()),
             node_counts: counts,
             llm_configured: self.llm.chat_configured(),
             embedder_configured: self.llm.embed_configured(),
             dream_enabled: cfg.dream.enabled,
+            replica: cfg.server.replica.clone(),
+            token: access.name.clone(),
+            caps: access.cap_names(),
         };
         tracing::debug!(
             elapsed_ms = started.elapsed().as_millis() as u64,
@@ -59,61 +99,112 @@ impl AppState {
         }
     }
 
-    pub async fn ingest_episode(&self, ep: EpisodeInput) -> Result<String> {
+    pub async fn ingest_episode(&self, ep: EpisodeInput) -> Result<EpisodeWriteResult> {
         let started = Instant::now();
+        let access = guard(Capability::Ingest)?;
+        let scope = resolve_scope(ep.scope.as_deref(), ep.project.as_deref())?;
+        access.constrain_scopes(std::slice::from_ref(&scope), true)?;
         self.touch();
-        if ep.body.trim().is_empty() {
-            return Err(Error::Validation("episode body must not be empty".into()));
-        }
-        if ep.idempotency_key.trim().is_empty() {
+        let key = ep
+            .external_id
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| ep.idempotency_key.clone());
+        if key.trim().is_empty() {
             return Err(Error::Validation(
-                "idempotency_key must not be empty".into(),
+                "external_id or idempotency_key is required".into(),
             ));
         }
-        let text = ep.summary.clone().unwrap_or_else(|| ep.body.clone());
-        let name = {
+        if ep.body.trim().is_empty() && ep.segments.is_empty() {
+            return Err(Error::Validation(
+                "episode body or segments are required".into(),
+            ));
+        }
+        let redaction = self.coordinator.config().redaction.clone();
+        let replica = self.coordinator.config().server.replica.clone();
+        let scope_claim = scope.clone();
+        let allow_lower = access.allows(Capability::Curate);
+        let written = {
             let ep = ep.clone();
-            self.blocking(move |v| MemoryRepository::ingest_episode(v, &ep))
-                .await?
+            self.blocking(move |v| {
+                MemoryRepository::claim_scope(v, &scope_claim, &replica)?;
+                MemoryRepository::ingest_episode_with(v, &ep, &redaction, allow_lower)
+            })
+            .await?
         };
-        if let Some(emb) = self.try_embed(&text).await {
-            let n = name.clone();
+        self.audit(
+            &access,
+            "ingest_episode",
+            std::slice::from_ref(&written.id),
+            Some(&scope),
+            "ok",
+        );
+        if let Some(emb) = self.try_embed(&written.index_text).await {
+            let n = written.episode.clone();
             let _ = self
                 .blocking(move |v| MemoryRepository::set_embedding(v, NodeLabel::Episode, &n, &emb))
                 .await;
         }
         tracing::debug!(
-            episode = %name,
+            episode = %written.episode,
             elapsed_ms = started.elapsed().as_millis() as u64,
             "op ingest_episode ok"
         );
-        Ok(name)
+        Ok(written)
     }
 
-    pub async fn write_memory(&self, mut mem: MemoryWrite) -> Result<String> {
+    pub async fn write_memory(&self, mut mem: MemoryWrite) -> Result<RecordedMemory> {
         let started = Instant::now();
+        let access = guard(Capability::Record)?;
+        let scope = resolve_scope(mem.scope.as_deref(), mem.project.as_deref())?;
+        access.constrain_scopes(std::slice::from_ref(&scope), true)?;
         let label = mem.label;
         self.touch();
         if mem.name.trim().is_empty() {
             return Err(Error::Validation("name must not be empty".into()));
         }
+        let redaction = self.coordinator.config().redaction.clone();
         if mem.embedding.is_none() {
-            let text = format!("{} {}", mem.title.clone().unwrap_or_default(), mem.body);
-            mem.embedding = self.try_embed(&text).await;
+            let mut title = mem.title.clone().unwrap_or_default();
+            let mut body = mem.body.clone();
+            redact_owned(&mut title, &redaction);
+            redact_owned(&mut body, &redaction);
+            mem.embedding = self.try_embed(&format!("{title} {body}")).await;
         }
-        let name = self
-            .blocking(move |v| MemoryRepository::write_memory(v, &mem))
+        let allow_lower = access.allows(Capability::Curate);
+        let replica = self.coordinator.config().server.replica.clone();
+        let access_check = access.clone();
+        let recorded = self
+            .blocking(move |v| {
+                MemoryRepository::apply_inherited_trust(v, &mut mem, allow_lower)?;
+                let final_scope = resolve_scope(mem.scope.as_deref(), mem.project.as_deref())?;
+                access_check.constrain_scopes(std::slice::from_ref(&final_scope), true)?;
+                MemoryRepository::claim_scope(v, &final_scope, &replica)?;
+                MemoryRepository::write_memory_with(v, &mem, &redaction, allow_lower)
+            })
             .await?;
+        self.audit(
+            &access,
+            "write_memory",
+            std::slice::from_ref(&recorded.id),
+            Some(&scope),
+            "ok",
+        );
         tracing::debug!(
             %label,
-            %name,
+            name = %recorded.storage_name,
             elapsed_ms = started.elapsed().as_millis() as u64,
             "op write_memory ok"
         );
-        Ok(name)
+        Ok(recorded)
     }
 
-    pub async fn recall(&self, q: RecallQuery) -> Result<RecallResponse> {
+    pub async fn recall(&self, mut q: RecallQuery) -> Result<RecallResponse> {
+        let access = guard(Capability::Read)?;
+        q.for_audience = access.effective_audience(&q.for_audience);
+        access.require_for_audience(&q.for_audience)?;
+        q.scopes = access.constrain_scopes(&q.scopes, false)?;
+        q.max_sensitivity = Some(access.read_ceiling(q.max_sensitivity, &q.for_audience));
         let started = Instant::now();
         self.touch();
         if q.query.trim().is_empty() {
@@ -123,35 +214,51 @@ impl AppState {
         let want_answer = q.answer;
         let query_text = q.query.clone();
         let q2 = q.clone();
+        let retrieval = self.coordinator.config().retrieval.clone();
         let mut resp = self
-            .blocking(move |v| MemoryRepository::recall(v, &q2, emb))
+            .blocking(move |v| MemoryRepository::recall(v, &q2, emb, &retrieval))
             .await?;
-        if want_answer && self.llm.chat_configured() && !resp.hits.is_empty() {
-            let context = resp
-                .hits
-                .iter()
-                .map(|h| {
-                    format!(
-                        "[{}/{}] {}\n{}",
-                        h.label,
-                        h.name,
-                        h.title.clone().unwrap_or_default(),
-                        h.body.clone().unwrap_or_default()
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            let system = format!(
-                "{}\nAnswer the question using only the memory excerpts. Cite names in brackets.",
-                memory_llm::trust_boundary_preamble()
-            );
-            let user = format!(
-                "Question: {query_text}\n\n{}",
-                fence_untrusted("memory-recall", &context)
-            );
-            match self.llm.chat_text(&system, &user).await {
-                Ok(a) => resp.answer = Some(a),
-                Err(e) => tracing::warn!(error = %e, "answer synthesis failed"),
+        if want_answer {
+            resp.citations = resp.hits.iter().flat_map(|h| h.citations.clone()).collect();
+            if !self.llm.chat_configured() || resp.hits.is_empty() {
+                resp.reason = Some("insufficient_evidence".into());
+            } else {
+                let context = resp
+                    .hits
+                    .iter()
+                    .map(|h| {
+                        format!(
+                            "[{}/{}] {}\n{}",
+                            h.label,
+                            h.name,
+                            h.title.clone().unwrap_or_default(),
+                            h.body.clone().unwrap_or_default()
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                let system = format!(
+                    "{}\nAnswer the question using only the memory excerpts. Cite names in brackets. \
+                     If the excerpts do not support an answer, reply with exactly insufficient_evidence.",
+                    memory_llm::trust_boundary_preamble()
+                );
+                let user = format!(
+                    "Question: {query_text}\n\n{}",
+                    fence_untrusted("memory-recall", &context)
+                );
+                match self.llm.chat_text(&system, &user).await {
+                    Ok(a)
+                        if a.trim().eq_ignore_ascii_case("insufficient_evidence")
+                            || a.trim().is_empty() =>
+                    {
+                        resp.reason = Some("insufficient_evidence".into());
+                    }
+                    Ok(a) => resp.answer = Some(a),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "answer synthesis failed");
+                        resp.reason = Some("insufficient_evidence".into());
+                    }
+                }
             }
         }
         tracing::debug!(
@@ -167,14 +274,20 @@ impl AppState {
         &self,
         label: NodeLabel,
         project: Option<String>,
+        scopes: Vec<String>,
         limit: usize,
     ) -> Result<Vec<RecallHit>> {
+        let access = guard(Capability::Read)?;
         let started = Instant::now();
         self.touch();
         let limit = limit.clamp(1, 200);
+        let scopes = access.constrain_scopes(&scopes, false)?;
         let hits = self
-            .blocking(move |v| MemoryRepository::list_by_label(v, label, project.as_deref(), limit))
+            .blocking(move |v| {
+                MemoryRepository::list_by_label(v, label, project.as_deref(), &scopes, limit)
+            })
             .await?;
+        let hits = visible_hits(hits, &access);
         tracing::debug!(
             %label,
             hits = hits.len(),
@@ -184,12 +297,25 @@ impl AppState {
         Ok(hits)
     }
 
-    pub async fn timeline(&self, q: TimelineQuery) -> Result<Vec<TimelineItem>> {
+    pub async fn timeline(&self, mut q: TimelineQuery) -> Result<Vec<TimelineItem>> {
+        let access = guard(Capability::Read)?;
         let started = Instant::now();
         self.touch();
+        q.scopes = access.constrain_scopes(&q.scopes, false)?;
         let items = self
             .blocking(move |v| MemoryRepository::timeline(v, &q))
             .await?;
+        let items: Vec<_> = items
+            .into_iter()
+            .filter(|item| {
+                visible_note(
+                    item.scope.as_deref(),
+                    item.sensitivity,
+                    &item.audience,
+                    &access,
+                )
+            })
+            .collect();
         tracing::debug!(
             items = items.len(),
             elapsed_ms = started.elapsed().as_millis() as u64,
@@ -199,11 +325,13 @@ impl AppState {
     }
 
     pub async fn architecture(&self, project: String) -> Result<Vec<RecallHit>> {
+        let access = guard(Capability::Read)?;
         let started = Instant::now();
         self.touch();
         let hits = self
             .blocking(move |v| MemoryRepository::architecture(v, &project))
             .await?;
+        let hits = visible_hits(hits, &access);
         tracing::debug!(
             hits = hits.len(),
             elapsed_ms = started.elapsed().as_millis() as u64,
@@ -212,24 +340,110 @@ impl AppState {
         Ok(hits)
     }
 
-    pub async fn get_node(&self, label: String, name: String) -> Result<Json> {
+    pub async fn get_node(
+        &self,
+        id: Option<String>,
+        label: Option<String>,
+        name: Option<String>,
+        scope: Option<String>,
+        revision: Option<u32>,
+    ) -> Result<Json> {
+        let access = guard(Capability::Read)?;
         let started = Instant::now();
         self.touch();
-        if NodeLabel::parse(&label).is_none() {
-            return Err(Error::Validation(format!("unknown label: {label}")));
+        if id.is_none() && name.as_deref().unwrap_or("").is_empty() {
+            return Err(Error::Validation("id or name is required".into()));
         }
-        let label_log = label.clone();
-        let name_log = name.clone();
+        if let Some(label) = label.as_deref() {
+            if !label.is_empty() && NodeLabel::parse(label).is_none() && label != "Scope" {
+                return Err(Error::Validation(format!("unknown label: {label}")));
+            }
+        }
         let node = self
-            .blocking(move |v| MemoryRepository::get_node(v, &label, &name))
+            .blocking(move |v| {
+                MemoryRepository::read_node(
+                    v,
+                    id.as_deref(),
+                    label.as_deref(),
+                    name.as_deref(),
+                    scope.as_deref(),
+                    revision,
+                )
+            })
             .await?;
+        ensure_visible(&access, &node)?;
         tracing::debug!(
-            label = %label_log,
-            name = %name_log,
             elapsed_ms = started.elapsed().as_millis() as u64,
             "op get_node ok"
         );
         Ok(node)
+    }
+
+    pub async fn read_episode(
+        &self,
+        id: Option<String>,
+        scope: Option<String>,
+        external_id: Option<String>,
+    ) -> Result<EpisodeRecord> {
+        let access = guard(Capability::Read)?;
+        self.touch();
+        let record = self
+            .blocking(move |v| {
+                MemoryRepository::read_episode(
+                    v,
+                    id.as_deref(),
+                    scope.as_deref(),
+                    external_id.as_deref(),
+                )
+            })
+            .await?;
+        if !visible_note(
+            Some(&record.scope),
+            Some(record.sensitivity),
+            &record.audience,
+            &access,
+        ) {
+            return Err(Error::NotFound("episode".into()));
+        }
+        Ok(record)
+    }
+
+    pub async fn link_nodes(
+        &self,
+        from: String,
+        to: String,
+        rel: String,
+        segment_keys: Vec<String>,
+        url: Option<String>,
+    ) -> Result<()> {
+        let access = guard(Capability::Record)?;
+        let replica = self.coordinator.config().server.replica.clone();
+        let from_ref = from.clone();
+        let to_ref = to.clone();
+        let scopes = self
+            .blocking(move |v| {
+                let mut scopes = Vec::new();
+                for reference in [&from_ref, &to_ref] {
+                    if let Some(scope) = MemoryRepository::endpoint_scope(v, reference)? {
+                        if !scopes.iter().any(|s| s == &scope) {
+                            scopes.push(scope);
+                        }
+                    }
+                }
+                Ok(scopes)
+            })
+            .await?;
+        for scope in &scopes {
+            access.constrain_scopes(std::slice::from_ref(scope), true)?;
+        }
+        self.touch();
+        self.blocking(move |v| {
+            for scope in &scopes {
+                MemoryRepository::claim_scope(v, scope, &replica)?;
+            }
+            MemoryRepository::link_nodes(v, &from, &to, &rel, &segment_keys, url.as_deref())
+        })
+        .await
     }
 
     pub async fn cypher_read(
@@ -237,6 +451,7 @@ impl AppState {
         statement: String,
         parameters: serde_json::Map<String, Json>,
     ) -> Result<Json> {
+        guard(Capability::Admin)?;
         let started = Instant::now();
         self.touch();
         let params: BTreeMap<String, relate::Value> = parameters
@@ -254,6 +469,7 @@ impl AppState {
     }
 
     pub async fn dream(&self, req: DreamRequest) -> Result<DreamReport> {
+        guard(Capability::Admin)?;
         let started = Instant::now();
         let dry_run = req.dry_run;
         let report = self.run_dream(req).await?;
@@ -270,6 +486,7 @@ impl AppState {
     }
 
     pub async fn sync(&self, message: Option<String>) -> Result<Json> {
+        guard(Capability::Admin)?;
         let started = Instant::now();
         let c = self.coordinator.clone();
         tokio::task::spawn_blocking(move || c.sync(message.as_deref()))
@@ -314,12 +531,16 @@ impl AppState {
     }
 
     pub async fn session_start(&self, project: Option<String>) -> Result<SessionBrief> {
+        let access = guard(Capability::Read)?;
         let started = Instant::now();
         self.touch();
         let max = self.coordinator.config().server.session_brief_max_chars;
-        let brief = self
+        let mut brief = self
             .blocking(move |v| MemoryRepository::session_brief(v, project.as_deref(), max))
             .await?;
+        brief.standards = visible_hits(brief.standards, &access);
+        brief.recent_decisions = visible_hits(brief.recent_decisions, &access);
+        brief.gotchas = visible_hits(brief.gotchas, &access);
         tracing::debug!(
             elapsed_ms = started.elapsed().as_millis() as u64,
             "op session_start ok"
@@ -347,13 +568,187 @@ impl AppState {
             obj.insert("source".into(), json!(EpisodeSource::CodingAgent.as_str()));
         }
         let ep: EpisodeInput = serde_json::from_value(body)?;
-        let name = self.ingest_episode(ep).await?;
+        let written = self.ingest_episode(ep).await?;
         tracing::debug!(
-            episode = %name,
+            episode = %written.episode,
             elapsed_ms = started.elapsed().as_millis() as u64,
             "op session_end ok"
         );
-        Ok(json!({"episode": name}))
+        Ok(serde_json::to_value(&written)?)
+    }
+
+    pub async fn changes(
+        &self,
+        since: u64,
+        scopes: Vec<String>,
+        limit: usize,
+    ) -> Result<Vec<ChangeRecord>> {
+        let access = guard(Capability::Read)?;
+        let scopes = access.constrain_scopes(&scopes, false)?;
+        let ceiling = access.ceiling(None, false);
+        self.blocking(move |v| {
+            MemoryRepository::changes_filtered(v, since, &scopes, limit, Some(ceiling))
+        })
+        .await
+    }
+
+    pub async fn export_notes(
+        &self,
+        since: u64,
+        scopes: Vec<String>,
+        limit: usize,
+    ) -> Result<Vec<ExportedNote>> {
+        let access = guard(Capability::Read)?;
+        let scopes = access.constrain_scopes(&scopes, false)?;
+        let ceiling = access.ceiling(None, false);
+        self.blocking(move |v| {
+            MemoryRepository::export_notes_filtered(v, since, &scopes, limit, Some(ceiling))
+        })
+        .await
+    }
+
+    pub async fn import_notes(
+        &self,
+        notes: Vec<ExportedNote>,
+        dry_run: bool,
+    ) -> Result<ImportReport> {
+        guard(Capability::Admin)?;
+        self.blocking(move |v| MemoryRepository::import_notes(v, &notes, dry_run))
+            .await
+    }
+
+    pub async fn import_documents(
+        &self,
+        source: String,
+        documents: Vec<memory_core::ImportDocument>,
+        dry_run: bool,
+    ) -> Result<memory_core::DocumentImportReport> {
+        guard(Capability::Admin)?;
+        let redaction = self.coordinator.config().redaction.clone();
+        let replica = self.coordinator.config().server.replica.clone();
+        self.blocking(move |v| {
+            MemoryRepository::import_documents(
+                v, &source, &documents, dry_run, &redaction, &replica,
+            )
+        })
+        .await
+    }
+
+    pub async fn read_scope(&self, scope: String) -> Result<ScopeInfo> {
+        let access = guard(Capability::Read)?;
+        access.constrain_scopes(std::slice::from_ref(&scope), false)?;
+        self.blocking(move |v| MemoryRepository::read_scope(v, &scope))
+            .await
+    }
+
+    pub async fn update_scope(&self, update: ScopeUpdate) -> Result<ScopeInfo> {
+        guard(Capability::Admin)?;
+        self.blocking(move |v| MemoryRepository::update_scope(v, &update))
+            .await
+    }
+
+    pub async fn neighbors(&self, id: String, depth: usize) -> Result<Vec<memory_core::Neighbor>> {
+        let access = guard(Capability::Read)?;
+        let hops = self
+            .blocking(move |v| MemoryRepository::neighbors(v, &id, depth))
+            .await?;
+        Ok(hops
+            .into_iter()
+            .filter(|hop| {
+                visible_note(
+                    Some(&hop.scope),
+                    hop.sensitivity.as_deref().and_then(Sensitivity::parse),
+                    &hop.audience,
+                    &access,
+                )
+            })
+            .collect())
+    }
+
+    pub async fn feedback(&self, id: String, signal: String) -> Result<()> {
+        let access = guard(Capability::Feedback)?;
+        let NodeRef::Node(parsed) = memory_core::parse_public_id(&id)? else {
+            return Err(Error::Validation("feedback expects a note id".into()));
+        };
+        access.constrain_scopes(std::slice::from_ref(&parsed.scope), true)?;
+        let id2 = id.clone();
+        let signal2 = signal.clone();
+        let res = self
+            .blocking(move |v| MemoryRepository::feedback(v, &id2, &signal2))
+            .await;
+        self.audit(
+            &access,
+            "feedback",
+            &[id],
+            None,
+            if res.is_ok() { "ok" } else { "error" },
+        );
+        res
+    }
+
+    pub async fn purge(&self, id: String) -> Result<()> {
+        let access = guard(Capability::Admin)?;
+        let id2 = id.clone();
+        let res = self
+            .blocking(move |v| MemoryRepository::purge(v, &id2))
+            .await;
+        self.audit(
+            &access,
+            "purge",
+            &[id],
+            None,
+            if res.is_ok() { "ok" } else { "error" },
+        );
+        res
+    }
+
+    pub async fn lint(&self, scope: String) -> Result<Vec<String>> {
+        let access = guard(Capability::Read)?;
+        access.constrain_scopes(std::slice::from_ref(&scope), false)?;
+        self.blocking(move |v| MemoryRepository::lint(v, &scope))
+            .await
+    }
+
+    pub async fn merge_people(&self, from: String, into: String) -> Result<()> {
+        let access = guard(Capability::Curate)?;
+        access.constrain_scopes(&["*".into()], true)?;
+        self.blocking(move |v| MemoryRepository::merge_people(v, &from, &into))
+            .await
+    }
+
+    pub async fn reindex(&self) -> Result<usize> {
+        guard(Capability::Admin)?;
+        self.blocking(MemoryRepository::reindex_chunks).await
+    }
+
+    pub async fn ready(&self) -> Result<bool> {
+        self.blocking(MemoryRepository::node_counts)
+            .await
+            .map(|_| true)
+    }
+
+    fn audit(&self, access: &Access, op: &str, ids: &[String], scope: Option<&str>, result: &str) {
+        let Some(dir) = memory_core::default_logs_dir() else {
+            return;
+        };
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(format!("audit-{}.jsonl", Utc::now().format("%Y-%m-%d")));
+        let line = serde_json::json!({
+            "ts": Utc::now().to_rfc3339(),
+            "token": access.name,
+            "op": op,
+            "ids": ids,
+            "scope": scope,
+            "result": result,
+        });
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            use std::io::Write;
+            let _ = writeln!(file, "{line}");
+        }
     }
 }
 
@@ -377,5 +772,57 @@ pub fn json_to_value(v: &Json) -> relate::Value {
         Json::String(s) => Value::String(Arc::from(s.as_str())),
         Json::Array(a) => Value::List(Arc::new(a.iter().map(json_to_value).collect())),
         Json::Object(_) => Value::String(Arc::from(v.to_string())),
+    }
+}
+
+fn visible_hits(hits: Vec<RecallHit>, access: &Access) -> Vec<RecallHit> {
+    hits.into_iter()
+        .filter(|hit| visible_note(hit.scope.as_deref(), hit.sensitivity, &hit.audience, access))
+        .collect()
+}
+
+fn visible_note(
+    scope: Option<&str>,
+    sensitivity: Option<Sensitivity>,
+    audience: &[String],
+    access: &Access,
+) -> bool {
+    if let Some(scope) = scope {
+        if access
+            .constrain_scopes(&[scope.to_string()], false)
+            .is_err()
+        {
+            return false;
+        }
+    }
+    let for_audience = access.effective_audience(&[]);
+    note_visible(
+        sensitivity,
+        audience,
+        Some(access.read_ceiling(None, &for_audience)),
+        &for_audience,
+    )
+}
+
+fn ensure_visible(access: &Access, node: &Json) -> Result<()> {
+    let scope = node.get("scope").and_then(|v| v.as_str());
+    let sensitivity = node
+        .get("sensitivity")
+        .and_then(|v| v.as_str())
+        .and_then(Sensitivity::parse);
+    let audience = node
+        .get("audience")
+        .and_then(|v| v.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if visible_note(scope, sensitivity, &audience, access) {
+        Ok(())
+    } else {
+        Err(Error::NotFound("node".into()))
     }
 }

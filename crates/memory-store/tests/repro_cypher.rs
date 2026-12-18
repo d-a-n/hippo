@@ -40,15 +40,24 @@ fn seed_like_writes_succeed() {
             supersedes: None,
             supersede_reason: None,
             slot: Some("storage-backend".into()),
-            pinned: false,
+            pinned: None,
             status: Some(MemoryStatus::Active),
             valid_from: None,
+            expires_at: None,
             embedding: None,
+            scope: None,
+            expected_revision: None,
+            create_only: false,
+            append_sections: Default::default(),
+            tags: vec![],
+            derived_from: None,
+            sensitivity: None,
+            audience: vec![],
         },
     );
     assert!(name.is_ok(), "write_memory failed: {:?}", name.err());
 
-    let list = MemoryRepository::list_by_label(&vault, NodeLabel::Decision, Some("hippo"), 10);
+    let list = MemoryRepository::list_by_label(&vault, NodeLabel::Decision, Some("hippo"), &[], 10);
     assert!(list.is_ok(), "list_by_label failed: {:?}", list.err());
 
     let recall = MemoryRepository::recall(
@@ -60,9 +69,18 @@ fn seed_like_writes_succeed() {
             k: 5,
             include_superseded: false,
             as_of: None,
+            as_of_recorded: None,
             answer: false,
+            scopes: vec![],
+            sources: vec![],
+            tags: vec![],
+            since: None,
+            until: None,
+            for_audience: vec![],
+            max_sensitivity: None,
         },
         None,
+        &memory_core::RetrievalConfig::default(),
     );
     assert!(recall.is_ok(), "recall failed: {:?}", recall.err());
 
@@ -72,6 +90,7 @@ fn seed_like_writes_succeed() {
             since: chrono::Utc::now() - chrono::Duration::days(90),
             until: None,
             project: Some("hippo".into()),
+            scopes: vec![],
             limit: 20,
         },
     );

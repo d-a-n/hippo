@@ -16,6 +16,7 @@ pub fn bootstrap_schema(conn: &mut Connection, embed_dims: usize) -> Result<()> 
         "CREATE CONSTRAINT fact_name IF NOT EXISTS FOR (n:Fact) REQUIRE n.name IS UNIQUE",
         "CREATE CONSTRAINT episode_name IF NOT EXISTS FOR (n:Episode) REQUIRE n.name IS UNIQUE",
         "CREATE CONSTRAINT episode_idem IF NOT EXISTS FOR (n:Episode) REQUIRE n.idempotencyKey IS UNIQUE",
+        "CREATE CONSTRAINT episode_external IF NOT EXISTS FOR (n:Episode) REQUIRE n.externalId IS UNIQUE",
         "CREATE INDEX decision_slot IF NOT EXISTS FOR (n:Decision) ON (n.slot)",
         "CREATE INDEX fact_slot IF NOT EXISTS FOR (n:Fact) ON (n.slot)",
         "CREATE INDEX episode_started IF NOT EXISTS FOR (n:Episode) ON (n.startedAt)",
@@ -26,6 +27,7 @@ pub fn bootstrap_schema(conn: &mut Connection, embed_dims: usize) -> Result<()> 
         "CREATE FULLTEXT INDEX standard_text IF NOT EXISTS FOR (n:Standard) ON EACH [n.title, n.body, n.rationale] OPTIONS {indexConfig: {`fulltext.analyzer`: 'english'}}",
         "CREATE FULLTEXT INDEX fact_text IF NOT EXISTS FOR (n:Fact) ON EACH [n.text, n.body] OPTIONS {indexConfig: {`fulltext.analyzer`: 'english'}}",
         "CREATE FULLTEXT INDEX episode_text IF NOT EXISTS FOR (n:Episode) ON EACH [n.summary, n.body] OPTIONS {indexConfig: {`fulltext.analyzer`: 'english'}}",
+        "CREATE FULLTEXT INDEX concept_text IF NOT EXISTS FOR (n:Concept) ON EACH [n.title, n.body] OPTIONS {indexConfig: {`fulltext.analyzer`: 'english'}}",
     ];
 
     for s in stmts {
@@ -49,6 +51,7 @@ pub fn bootstrap_schema(conn: &mut Connection, embed_dims: usize) -> Result<()> 
         ("standard_embedding", "Standard"),
         ("fact_embedding", "Fact"),
         ("episode_embedding", "Episode"),
+        ("concept_embedding", "Concept"),
     ];
     for (name, label) in vector_indexes {
         let q = format!(

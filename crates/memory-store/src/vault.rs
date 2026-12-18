@@ -14,6 +14,7 @@ const GITIGNORE: &str = "\
 .relate.lock
 .relate.writer
 *.auth-token
+Chunk/
 ";
 
 pub struct Vault {
@@ -61,12 +62,18 @@ impl Vault {
             tracing::debug!(path = %path.display(), error = %e, "vault open failed");
             return Err(e);
         }
-        tracing::debug!(path = %path.display(), "vault open ok");
-        Ok(Self {
+        drop(conn);
+        let vault = Self {
             path,
             db,
             embed_dims: cfg.llm.embed_dimensions,
-        })
+        };
+        if let Err(e) = crate::mutate::migrate(&vault) {
+            tracing::debug!(path = %vault.path.display(), error = %e, "vault migration failed");
+            return Err(e);
+        }
+        tracing::debug!(path = %vault.path.display(), "vault open ok");
+        Ok(vault)
     }
 
     pub fn connect(&self) -> Result<relate::Connection> {

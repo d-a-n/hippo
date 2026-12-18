@@ -19,6 +19,12 @@ pub enum Error {
     #[error("conflict: {0}")]
     Conflict(String),
 
+    #[error("forbidden: {0}")]
+    Forbidden(String),
+
+    #[error("not_owner: {0}")]
+    NotOwner(String),
+
     #[error("validation: {0}")]
     Validation(String),
 
@@ -47,5 +53,19 @@ pub enum Error {
 impl Error {
     pub fn retryable(&self) -> bool {
         matches!(self, Error::Locked | Error::Conflict(_))
+    }
+
+    /// Stable code for REST and MCP clients.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotFound(_) => "not_found",
+            Self::Conflict(_) => "conflict",
+            Self::Forbidden(_) => "forbidden",
+            Self::NotOwner(_) => "not_owner",
+            Self::Validation(_) | Self::Json(_) | Self::Config(_) | Self::Toml(_) => "validation",
+            Self::Locked => "locked",
+            Self::Llm(_) => "llm",
+            _ => "error",
+        }
     }
 }
