@@ -186,7 +186,12 @@ jobs:
           status = out("git", "status", "--porcelain")
           if status:
               sh("git", "commit", "-m", f"chore: release {next_ver}")
-              sh("bash", "scripts/land-on-main.sh", f"chore: release {next_ver}")
+              # Stream logs: land-on-main may open/merge a PR when push is blocked.
+              # Do not capture_output — a failed PR create/merge must be visible.
+              subprocess.run(
+                  ["bash", "scripts/land-on-main.sh", f"chore: release {next_ver}"],
+                  check=True,
+              )
           sh("git", "tag", "-a", tag, "-m", f"Release {next_ver}")
           sh("git", "push", "origin", tag)
 
