@@ -1,0 +1,12 @@
+{
+  "name": "hippo-opencode",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hippo long-term agent memory for OpenCode",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "files": ["index.ts", "opencode.json", "skills", "README.md", "assets"]
+}

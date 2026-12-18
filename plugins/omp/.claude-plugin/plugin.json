@@ -1,0 +1,14 @@
+{
+  "name": "hippo",
+  "displayName": "Hippo",
+  "version": "0.1.0",
+  "description": "Long-term agent memory on RelateDB for Oh My Pi. Session briefs, episode capture, and MCP tools. Requires the hippo binary and daemon.",
+  "author": {
+    "name": "Dan",
+    "url": "https://github.com/d-a-n"
+  },
+  "homepage": "https://github.com/d-a-n/hippo",
+  "repository": "https://github.com/d-a-n/hippo",
+  "license": "Apache-2.0",
+  "keywords": ["memory", "mcp", "hooks", "hippo", "relatedb", "omp"]
+}

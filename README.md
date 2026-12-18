@@ -19,6 +19,7 @@
 
 <p align="center">
   <a href="#why-hippo">Why</a> ·
+  <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#interfaces">Interfaces</a> ·
@@ -42,40 +43,56 @@ Hippo gives your agents a shared, reviewable memory that survives sessions:
 
 Built on [RelateDB](https://relatedb.ai) v1.7 — one compiled Rust binary, no external database server.
 
-## Quick start
+## Install
+
+### Homebrew (macOS / Linux)
+
+```bash
+brew tap d-a-n/hippo https://github.com/d-a-n/hippo
+brew trust d-a-n/hippo   # required on Homebrew with tap trust enabled
+brew install hippo
+```
+
+Update later with:
+
+```bash
+brew update && brew upgrade hippo
+```
+
+Prebuilt binaries ship for Apple Silicon, Linux x86_64, and Linux ARM64. Intel Macs build from source (needs a Rust toolchain via Homebrew). Each GitHub Release refreshes [`Formula/hippo.rb`](Formula/hippo.rb) automatically.
+
+### From source
 
 ```bash
 # requires Rust 1.99+
-cargo build --release
+cargo install --locked --path crates/memory-cli
+```
 
+## Quick start
+
+```bash
 # create a Markdown vault
-./target/release/hippo init ./memory-vault
+hippo init ./memory-vault
 
 # run the daemon (REST + MCP on 127.0.0.1:8765)
-./target/release/hippo serve --vault ./memory-vault
+hippo serve --vault ./memory-vault
 
 # offline eval / regression gate
-./target/release/hippo eval --compare evals/baseline.json
+hippo eval --compare evals/baseline.json
 ```
 
 ## Agent plugins
 
-Hippo ships marketplace plugins (same idea as [ai-memory](https://github.com/akitaonrails/ai-memory)): hooks + MCP + routing skills. Install the binary and start `hippo serve` first.
+Hippo ships marketplace / installable plugins (same idea as [ai-memory](https://github.com/akitaonrails/ai-memory)): hooks + MCP + routing skills. Install the binary and start `hippo serve` first.
 
-### Claude Code
-
-```bash
-claude plugin marketplace add d-a-n/hippo
-claude plugin install hippo@hippo
-```
-
-### Grok Build / Cursor
-
-Add this repo as a plugin marketplace (`.cursor-plugin/marketplace.json`), install **hippo**, or:
-
-```bash
-hippo install-agent cursor --apply
-```
+| Agent | Install |
+|-------|---------|
+| **Claude Code** | `claude plugin marketplace add d-a-n/hippo && claude plugin install hippo@hippo` |
+| **Grok Build / Cursor** | Add this repo as a marketplace, or `hippo install-agent cursor --apply` |
+| **Codex** | `codex plugin marketplace add d-a-n/hippo && codex plugin add hippo@hippo` (then trust hooks in `/hooks`) |
+| **Pi** | `hippo install-agent pi --apply` |
+| **OMP** | `omp plugin marketplace add d-a-n/hippo && omp plugin install hippo@hippo` |
+| **OpenCode** | `hippo install-agent opencode --apply` |
 
 See [`plugins/README.md`](plugins/README.md) for layout and options.
 ## How it works
@@ -110,7 +127,8 @@ See [`plugins/README.md`](plugins/README.md) for layout and options.
 
 ```text
 hippo init | serve | mcp-bridge | hook | dream | sync
-      install-agent | status | doctor | eval
+      install-agent (claude-code|cursor|codex|pi|omp|opencode)
+      status | doctor | eval
 ```
 
 ### REST (`/api/v1`)
@@ -156,7 +174,7 @@ cargo test -p memory-eval --test offline_eval
 
 **CI** runs fmt, clippy, tests, offline eval, and a release build on every PR (no publish).
 
-**Releases** bump versions from conventional commits on `main` and attach multi-arch `hippo` binaries to GitHub Releases.
+**Releases** bump versions from conventional commits on `main`, attach multi-arch `hippo` binaries to GitHub Releases, and refresh [`Formula/hippo.rb`](Formula/hippo.rb) for Homebrew.
 
 **Dependabot** updates Cargo + Actions weekly with a **7-day cooldown** so freshly published packages are not auto-adopted (security updates are not delayed).
 

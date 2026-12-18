@@ -8,7 +8,7 @@ use memory_llm::LlmClient;
 use memory_server::AppState;
 use memory_store::{init_vault, VaultCoordinator};
 use std::io::{self, BufRead, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Debug, Parser)]
@@ -67,11 +67,11 @@ enum Commands {
         #[arg(long)]
         message: Option<String>,
     },
-    /// Install / print coding-agent plugin wiring (claude-code | cursor)
+    /// Install / print coding-agent plugin wiring
     InstallAgent {
-        /// Agent id: claude-code | cursor | grok | opencode | omi
+        /// Agent id: claude-code | cursor | grok | codex | pi | omp | opencode
         name: String,
-        /// Write local project config (mcp / hooks) when supported
+        /// Write local project / user config when supported
         #[arg(long)]
         apply: bool,
         /// Deprecated alias for --apply
@@ -393,6 +393,32 @@ fn mcp_snippet() -> String {
     .into()
 }
 
+fn opencode_mcp_snippet() -> String {
+    r#"{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "hippo": {
+        "type": "local",
+        "command": ["hippo", "mcp-bridge", "--url", "http://127.0.0.1:8765"]
+      }
+    }
+  }
+}
+"#
+    .into()
+}
+
+fn codex_mcp_snippet() -> String {
+    r#"# Add to ~/.codex/config.toml (or .codex/config.toml in a trusted project)
+
+[mcp_servers.hippo]
+command = "hippo"
+args = ["mcp-bridge", "--url", "http://127.0.0.1:8765"]
+"#
+    .into()
+}
+
 fn print_mcp_instructions(url: &str) {
     println!(
         r#"hippo MCP bridge
@@ -410,6 +436,93 @@ Or POST JSON-RPC directly to {}/mcp
     );
 }
 
+fn write_if_missing(path: &std::path::Path, body: &str) -> Result<bool> {
+    if path.exists() {
+        eprintln!(
+            "skip {}: already exists (merge hippo settings manually)",
+            path.display()
+        );
+        return Ok(false);
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, body)?;
+    println!("wrote {}", path.display());
+    Ok(true)
+}
+
+fn copy_file(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if dst.exists() {
+        eprintln!("skip {}: already exists", dst.display());
+        return Ok(());
+    }
+    std::fs::copy(src, dst)
+        .with_context(|| format!("copy {} → {}", src.display(), dst.display()))?;
+    println!("wrote {}", dst.display());
+    Ok(())
+}
+
+fn copy_dir_files(src_dir: &std::path::Path, dst_dir: &std::path::Path) -> Result<()> {
+    if !src_dir.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dst_dir)?;
+    for entry in std::fs::read_dir(src_dir)? {
+        let entry = entry?;
+        let src = entry.path();
+        let dst = dst_dir.join(entry.file_name());
+        if src.is_dir() {
+            copy_dir_files(&src, &dst)?;
+        } else {
+            copy_file(&src, &dst)?;
+        }
+    }
+    Ok(())
+}
+
+fn plugin_root(agent: &str) -> PathBuf {
+    // Prefer checkout layout when running from the repo; else empty (snippets only).
+    let candidates = [
+        PathBuf::from(format!("plugins/{agent}")),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../plugins")
+            .join(agent),
+    ];
+    for c in candidates {
+        if c.is_dir() {
+            return c;
+        }
+    }
+    PathBuf::from(format!("plugins/{agent}"))
+}
+
+fn pi_agent_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("PI_CODING_AGENT_DIR") {
+        return PathBuf::from(dir);
+    }
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    if let Ok(root) = std::env::var("PI_CONFIG_DIR") {
+        return PathBuf::from(root).join("agent");
+    }
+    home.join(".pi").join("agent")
+}
+
+fn omp_agent_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("PI_CODING_AGENT_DIR") {
+        return PathBuf::from(dir);
+    }
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    home.join(".omp").join("agent")
+}
+
 fn install_agent(name: &str, apply: bool) -> Result<()> {
     let key = name.to_ascii_lowercase();
     match key.as_str() {
@@ -420,56 +533,34 @@ fn install_agent(name: &str, apply: bool) -> Result<()> {
 claude plugin marketplace add d-a-n/hippo
 claude plugin install hippo@hippo
 
-# or inside Claude Code:
-#   /plugin marketplace add d-a-n/hippo
-#   /plugin install hippo@hippo
-
 Requires: hippo on PATH + `hippo serve` (default http://127.0.0.1:8765).
-Plugin sources: plugins/claude-code/ in the hippo repo.
+Plugin sources: plugins/claude-code/
 "#
             );
             if apply {
-                eprintln!(
-                    "note: Claude Code installs via its marketplace; --apply is a no-op here."
-                );
+                eprintln!("note: Claude Code installs via its marketplace; --apply is a no-op.");
             }
         }
         "cursor" | "grok" | "grok-code" | "grok-build" => {
             println!(
                 r#"# Hippo × Grok Build / Cursor
 
-Marketplace: add github.com/d-a-n/hippo (see .cursor-plugin/marketplace.json)
-then install the `hippo` plugin.
+Marketplace: add github.com/d-a-n/hippo (.cursor-plugin/marketplace.json), install `hippo`.
 
-Or write a project MCP entry with:
+Or write project MCP/hooks with:
   hippo install-agent cursor --apply
 "#
             );
             if apply {
                 let dir = PathBuf::from(".cursor");
                 std::fs::create_dir_all(&dir)?;
-                let mcp_path = dir.join("mcp.json");
-                if mcp_path.exists() {
-                    eprintln!(
-                        "skip {}: already exists (merge hippo mcpServers manually)",
-                        mcp_path.display()
-                    );
-                } else {
-                    std::fs::write(&mcp_path, mcp_snippet())?;
-                    println!("wrote {}", mcp_path.display());
-                }
+                write_if_missing(&dir.join("mcp.json"), &mcp_snippet())?;
                 let hooks_path = dir.join("hooks.json");
-                if hooks_path.exists() {
-                    eprintln!(
-                        "skip {}: already exists (add sessionStart/sessionEnd from plugins/cursor/hooks/hooks.json)",
-                        hooks_path.display()
-                    );
+                let plugin_hooks = plugin_root("cursor").join("hooks/hooks.json");
+                let body = if plugin_hooks.exists() {
+                    std::fs::read_to_string(&plugin_hooks)?
                 } else {
-                    let plugin_hooks = PathBuf::from("plugins/cursor/hooks/hooks.json");
-                    let body = if plugin_hooks.exists() {
-                        std::fs::read_to_string(&plugin_hooks)?
-                    } else {
-                        r#"{
+                    r#"{
   "version": 1,
   "hooks": {
     "sessionStart": [{ "command": "hippo hook run --agent cursor --event session-start" }],
@@ -477,25 +568,138 @@ Or write a project MCP entry with:
   }
 }
 "#
-                        .into()
-                    };
-                    std::fs::write(&hooks_path, body)?;
-                    println!("wrote {}", hooks_path.display());
+                    .into()
+                };
+                write_if_missing(&hooks_path, &body)?;
+            } else {
+                print!("{}", mcp_snippet());
+            }
+        }
+        "codex" => {
+            println!(
+                r#"# Hippo × Codex
+
+codex plugin marketplace add d-a-n/hippo
+codex plugin add hippo@hippo
+
+Then open Codex, run /hooks, and trust the Hippo hooks.
+
+Or merge MCP into ~/.codex/config.toml:
+  hippo install-agent codex --apply
+"#
+            );
+            if apply {
+                let home = std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("."));
+                let cfg = home.join(".codex").join("config.toml");
+                if cfg.exists() {
+                    let existing = std::fs::read_to_string(&cfg)?;
+                    if existing.contains("[mcp_servers.hippo]") {
+                        eprintln!("skip {}: hippo MCP already present", cfg.display());
+                    } else {
+                        let mut out = existing;
+                        if !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        out.push('\n');
+                        out.push_str(&codex_mcp_snippet());
+                        std::fs::write(&cfg, out)?;
+                        println!("updated {}", cfg.display());
+                    }
+                } else {
+                    write_if_missing(&cfg, &codex_mcp_snippet())?;
                 }
+            } else {
+                print!("{}", codex_mcp_snippet());
+            }
+        }
+        "pi" => {
+            println!(
+                r#"# Hippo × Pi
+
+hippo install-agent pi --apply
+
+Copies extension + MCP + skills into ~/.pi/agent/ (or $PI_CODING_AGENT_DIR).
+"#
+            );
+            if apply {
+                let root = plugin_root("pi");
+                let agent = pi_agent_dir();
+                copy_file(
+                    &root.join("extensions/hippo.ts"),
+                    &agent.join("extensions/hippo.ts"),
+                )?;
+                write_if_missing(&agent.join("mcp.json"), &mcp_snippet())?;
+                copy_dir_files(&root.join("skills"), &agent.join("skills"))?;
+            } else {
+                print!("{}", mcp_snippet());
+            }
+        }
+        "omp" | "oh-my-pi" | "ohmypi" => {
+            println!(
+                r#"# Hippo × Oh My Pi (OMP)
+
+omp plugin marketplace add d-a-n/hippo
+omp plugin install hippo@hippo
+
+Or:
+  hippo install-agent omp --apply
+  omp plugin install ./plugins/omp
+"#
+            );
+            if apply {
+                let root = plugin_root("omp");
+                let agent = omp_agent_dir();
+                copy_file(
+                    &root.join("extensions/hippo.ts"),
+                    &agent.join("extensions/hippo.ts"),
+                )?;
+                write_if_missing(&agent.join("mcp.json"), &mcp_snippet())?;
+                copy_dir_files(&root.join("skills"), &agent.join("skills"))?;
             } else {
                 print!("{}", mcp_snippet());
             }
         }
         "opencode" | "omi" => {
             println!(
-                "# Hippo MCP for {key}\n\n{}\n# Start with: hippo serve\n",
-                mcp_snippet()
+                r#"# Hippo × OpenCode
+
+hippo install-agent opencode --apply
+
+Writes .opencode/opencode.json (MCP) and copies the plugin under .opencode/plugins/hippo.
+Or: opencode plugin add /path/to/hippo/plugins/opencode
+"#
             );
             if apply {
-                eprintln!("--apply for {key}: write the JSON above into your agent's MCP config.");
+                let root = plugin_root("opencode");
+                write_if_missing(Path::new("opencode.json"), &opencode_mcp_snippet())?;
+                let plugin_dst = PathBuf::from(".opencode/plugins/hippo");
+                if plugin_dst.exists() {
+                    eprintln!("skip {}: already exists", plugin_dst.display());
+                } else if root.is_dir() {
+                    copy_dir_files(&root, &plugin_dst)?;
+                    // Ensure opencode discovers the local plugin.
+                    let local = PathBuf::from(".opencode/opencode.json");
+                    let body = r#"{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["./plugins/hippo"]
+}
+"#;
+                    write_if_missing(&local, body)?;
+                } else {
+                    eprintln!(
+                        "warning: plugin sources not found at {}; wrote MCP snippet only",
+                        root.display()
+                    );
+                }
+            } else {
+                print!("{}", opencode_mcp_snippet());
             }
         }
-        other => bail!("unknown agent '{other}' (try: claude-code, cursor, grok, opencode, omi)"),
+        other => bail!(
+            "unknown agent '{other}' (try: claude-code, cursor, grok, codex, pi, omp, opencode)"
+        ),
     }
     Ok(())
 }

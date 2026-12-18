@@ -1,0 +1,65 @@
+#!/bin/sh
+# Hippo plugin hook launcher. Usage: hippo-hook <agent> <event>
+#
+# Finds the hippo binary and runs `hippo hook run --agent … --event …`.
+# Never blocks the agent: without a binary it drains stdin and exits 0.
+agent="${1:-}"
+event="${2:-}"
+
+reply_without_binary() {
+    cat >/dev/null
+    if [ "$event" = "session-start" ]; then
+        printf '%s\n' '{"systemMessage":"hippo: binary not found — this session is not captured. Install hippo and run `hippo serve`: https://github.com/d-a-n/hippo"}'
+    else
+        printf '{}\n'
+    fi
+    exit 0
+}
+
+if [ -z "$agent" ] || [ -z "$event" ]; then
+    cat >/dev/null
+    printf '{}\n'
+    exit 0
+fi
+
+# Plugin options (Claude Code) / env overrides
+url="${CLAUDE_PLUGIN_OPTION_SERVER_URL:-${HIPPO_URL:-}}"
+bin="${CLAUDE_PLUGIN_OPTION_HIPPO_BIN:-${HIPPO_BIN:-}}"
+
+case "$bin" in
+    /* | [A-Za-z]:[\\/]*) ;;
+    *) bin="" ;;
+esac
+
+if [ -z "$bin" ]; then
+    if command -v hippo >/dev/null 2>&1; then
+        bin=$(command -v hippo)
+    else
+        for candidate in \
+            "${HOME:-}/.local/bin/hippo" \
+            "${HOME:-}/.cargo/bin/hippo" \
+            /opt/homebrew/bin/hippo \
+            /usr/local/bin/hippo \
+            /home/linuxbrew/.linuxbrew/bin/hippo \
+            /usr/bin/hippo; do
+            if [ -x "$candidate" ]; then
+                bin="$candidate"
+                break
+            fi
+        done
+    fi
+fi
+
+if [ -z "$bin" ] || [ ! -x "$bin" ]; then
+    reply_without_binary
+fi
+
+# Empty URL → hippo defaults to http://127.0.0.1:8765
+set -- hook run --agent "$agent" --event "$event"
+if [ -n "$url" ]; then
+    set -- "$@" --url "$url"
+fi
+
+HIPPO_HOOK_ORIGIN="${agent}-plugin"
+export HIPPO_HOOK_ORIGIN
+exec "$bin" "$@"

@@ -1,0 +1,13 @@
+{
+  "name": "hippo-omp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hippo long-term agent memory for Oh My Pi (OMP)",
+  "license": "Apache-2.0",
+  "omp": {
+    "extensions": ["./extensions/hippo.ts"]
+  },
+  "pi": {
+    "extensions": ["./extensions/hippo.ts"]
+  }
+}

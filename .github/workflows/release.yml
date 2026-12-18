@@ -261,3 +261,62 @@ jobs:
             ${{ env.ARCHIVE }}.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  homebrew:
+    name: Update Homebrew formula
+    needs: [version, publish]
+    # Still refresh the formula when some matrix targets fail (partial assets).
+    if: |
+      always() &&
+      needs.version.result == 'success' &&
+      needs.version.outputs.release_created == 'true' &&
+      needs.publish.result != 'cancelled'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Formula lives on main; bump commit may already be ahead of the tag.
+          ref: main
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Wait for release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.version.outputs.tag_name }}"
+          for i in 1 2 3 4 5 6; do
+            count="$(gh release view "$TAG" --json assets --jq '.assets | length')"
+            echo "assets=$count (attempt $i)"
+            if [ "$count" -gt 0 ]; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "No release assets found for $TAG" >&2
+          exit 1
+
+      - name: Rewrite Formula/hippo.rb from release assets
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/update-homebrew-formula.py \
+            --tag "${{ needs.version.outputs.tag_name }}" \
+            --repo "${{ github.repository }}"
+
+      - name: Commit and push formula
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.version.outputs.tag_name }}"
+          VER="${TAG#v}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/hippo.rb
+          if git diff --cached --quiet; then
+            echo "Formula unchanged"
+            exit 0
+          fi
+          git commit -m "chore(homebrew): bump formula to ${VER}"
+          git pull --rebase origin main || true
+          git push origin HEAD:main

@@ -1,0 +1,10 @@
+{
+  "$schema": "https://pi.dev/schemas/mcp.schema.json",
+  "mcpServers": {
+    "hippo": {
+      "command": "hippo",
+      "args": ["mcp-bridge", "--url", "http://127.0.0.1:8765"],
+      "description": "Hippo long-term memory — recall, decisions, gotchas, standards, record, dream"
+    }
+  }
+}

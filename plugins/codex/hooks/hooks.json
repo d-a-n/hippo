@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${PLUGIN_ROOT}/scripts/hippo-hook\" codex session-start",
+            "commandWindows": "hippo hook run --agent codex --event session-start"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${PLUGIN_ROOT}/scripts/hippo-hook\" codex session-end",
+            "commandWindows": "hippo hook run --agent codex --event session-end"
+          }
+        ]
+      }
+    ]
+  }
+}
