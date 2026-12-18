@@ -14,9 +14,8 @@ class Hippo < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/d-a-n/hippo/archive/refs/tags/v0.2.0.tar.gz"
-      sha256 "b8878d8bf4f67c12f197c35525b1bfa6a74e5ab76631d4c05120f182a2533e55"
-      depends_on "rust" => :build
+      url "https://github.com/d-a-n/hippo/releases/download/v0.2.0/hippo-v0.2.0-aarch64-apple-darwin.tar.gz"
+      sha256 "97996ea2bfb76cdffbf60d5dd0114318e474607f274ac8eabd1dacb4976c8ef9"
     end
     on_intel do
       # No prebuilt Intel macOS binary yet — build from the release tag.
