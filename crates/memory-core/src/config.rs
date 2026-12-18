@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// Top-level Hippo configuration (`hippo.toml` + `HIPPO_*` env overrides).
+/// Top-level Hippo configuration (`~/.hippo/hippo.toml` by default, plus `HIPPO_*` env overrides).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct Config {
     /// Markdown vault settings.
@@ -299,12 +299,22 @@ impl Default for RetrievalConfig {
 }
 
 impl Config {
+    /// Load configuration.
+    ///
+    /// An explicit `path` (`--config` / `HIPPO_CONFIG`) is required to exist.
+    /// With no path, `~/.hippo/hippo.toml` is used when that file exists; otherwise
+    /// built-in defaults apply.
     pub fn load(path: Option<&Path>) -> Result<Self> {
+        let fallback = default_config_path().filter(|p| p.is_file());
+        Self::load_with(path, fallback.as_deref())
+    }
+
+    fn load_with(path: Option<&Path>, fallback: Option<&Path>) -> Result<Self> {
         let mut cfg = if let Some(p) = path {
             let text = std::fs::read_to_string(p)?;
             toml::from_str(&text)?
-        } else if Path::new("hippo.toml").exists() {
-            let text = std::fs::read_to_string("hippo.toml")?;
+        } else if let Some(p) = fallback {
+            let text = std::fs::read_to_string(p)?;
             toml::from_str(&text)?
         } else {
             Config::default()
@@ -372,6 +382,13 @@ impl Config {
     }
 }
 
+/// Default config file: `~/.hippo/hippo.toml`, beside the default vault.
+///
+/// `None` when no home directory is known (`HOME` / `USERPROFILE` unset).
+pub fn default_config_path() -> Option<PathBuf> {
+    home_dir().map(|home| home.join(".hippo").join("hippo.toml"))
+}
+
 fn home_dir() -> Option<PathBuf> {
     ["HOME", "USERPROFILE"].into_iter().find_map(|key| {
         let value = std::env::var_os(key)?;
@@ -407,6 +424,31 @@ mod tests {
         assert!(c.validate().is_ok());
         assert_eq!(c.server.bind, "127.0.0.1:8765");
         assert_eq!(c.vault.path, PathBuf::from("~/.hippo/vault"));
+    }
+
+    #[test]
+    fn default_config_path_is_beside_the_vault() {
+        let Some(home) = home_dir() else {
+            return;
+        };
+        assert_eq!(
+            default_config_path(),
+            Some(home.join(".hippo").join("hippo.toml"))
+        );
+    }
+
+    #[test]
+    fn load_uses_fallback_file_and_ignores_a_missing_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("hippo.toml");
+        std::fs::write(&cfg_path, "[server]\nsession_brief_max_chars = 4321\n").unwrap();
+        let cfg = Config::load_with(None, Some(&cfg_path)).unwrap();
+        assert_eq!(cfg.server.session_brief_max_chars, 4321);
+
+        let missing = dir.path().join("absent.toml");
+        let cfg = Config::load_with(None, None).unwrap();
+        assert_eq!(cfg.server.session_brief_max_chars, default_brief_chars());
+        assert!(Config::load_with(Some(&missing), None).is_err());
     }
 
     #[test]

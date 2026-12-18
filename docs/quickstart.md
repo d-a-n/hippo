@@ -34,7 +34,7 @@ From a source install, or to run it in the foreground:
 hippo serve
 ```
 
-That uses `~/.hippo/vault` and creates the directory when it is missing. The daemon listens on `127.0.0.1:8765` by default (REST under `/api/v1`, MCP at `/mcp`).
+That uses `~/.hippo/vault` and creates the directory when it is missing. Configuration is read from `~/.hippo/hippo.toml` when that file exists. The daemon listens on `127.0.0.1:8765` by default (REST under `/api/v1`, MCP at `/mcp`).
 
 A different directory:
 
@@ -43,14 +43,15 @@ hippo init ./memory-vault
 hippo serve --vault ./memory-vault
 ```
 
-Optional config:
+Optional config lives at `~/.hippo/hippo.toml`, beside the vault:
 
 ```bash
-cp hippo.example.toml hippo.toml
-# edit vault path, LLM keys, auth_token, …
+mkdir -p ~/.hippo
+cp hippo.example.toml ~/.hippo/hippo.toml
+# edit LLM keys, auth_token, …
 ```
 
-Environment overrides use the `HIPPO_*` prefix (see [Configuration](reference/config.md)).
+`--config` / `HIPPO_CONFIG` select another file. Other `HIPPO_*` variables override fields in the file (see [Configuration](reference/config.md)).
 
 ## First recall
 
@@ -83,4 +84,4 @@ Install a marketplace plugin or run `hippo install-agent <name> --apply`. Plugin
 
 ## Where the vault lives
 
-By default notes live under `~/.hippo/vault` (or `vault.path` / `HIPPO_VAULT`). RelateDB’s sidecar index is under `.relate/` inside that directory. Treat the Markdown files as the source of truth and commit them with Git when you enable `[git]`.
+By default notes live under `~/.hippo/vault` (or `vault.path` / `HIPPO_VAULT`). Configuration, when you add it, is `~/.hippo/hippo.toml` in that same directory. RelateDB’s sidecar index is under `.relate/` inside the vault. Treat the Markdown files as the source of truth and commit them with Git when you enable `[git]`.

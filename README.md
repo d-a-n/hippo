@@ -55,7 +55,7 @@ brew trust d-a-n/hippo   # required on Homebrew with tap trust enabled
 brew install hippo
 ```
 
-`brew install` creates a vault at `~/.hippo/vault` and starts Hippo in the background. The service listens on `127.0.0.1:8765` and restarts at login. Logs are in `$(brew --prefix)/var/log/hippo.log`. Stop or restart it with `brew services stop hippo` / `brew services restart hippo`.
+`brew install` creates a vault at `~/.hippo/vault` and starts Hippo in the background. Optional settings go in `~/.hippo/hippo.toml`. The service listens on `127.0.0.1:8765` and restarts at login. Logs are in `$(brew --prefix)/var/log/hippo.log`. Stop or restart it with `brew services stop hippo` / `brew services restart hippo`.
 
 Update later with:
 
@@ -148,13 +148,14 @@ Twelve focused tools over Streamable HTTP (`/mcp`) or `hippo mcp-bridge` for std
 
 ## Configuration
 
-Copy the example config and edit paths / LLM settings:
+Settings live in `~/.hippo/hippo.toml`, next to the default vault. Create that file from the example when you want to change paths, auth, or models:
 
 ```bash
-cp hippo.example.toml hippo.toml
+mkdir -p ~/.hippo
+cp hippo.example.toml ~/.hippo/hippo.toml
 ```
 
-Or configure via environment (`HIPPO_*`). Chat and embeddings use OpenAI-compatible HTTP APIs (optional Anthropic chat adapter).
+`--config` / `HIPPO_CONFIG` select another file. `HIPPO_*` environment variables override fields in the file. Chat and embeddings use OpenAI-compatible HTTP APIs (optional Anthropic chat adapter).
 
 ## Project layout
 

@@ -25,11 +25,14 @@ With no `--vault` and no `HIPPO_VAULT`, the daemon uses `~/.hippo/vault` and cre
 
 ## Configuration
 
+Hippo reads `~/.hippo/hippo.toml` when that file exists. It sits beside the default vault, so the same file is used no matter where you start the process.
+
 ```bash
-cp hippo.example.toml hippo.toml
+mkdir -p ~/.hippo
+cp hippo.example.toml ~/.hippo/hippo.toml
 ```
 
-Or pass `--config /path/to/hippo.toml` / `HIPPO_CONFIG`. Common env overrides: `HIPPO_VAULT`, `HIPPO_BIND`, `HIPPO_AUTH_TOKEN`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`. See [Configuration](../reference/config.md).
+Pass `--config /path/to/hippo.toml` or `HIPPO_CONFIG` to use another file. Common env overrides: `HIPPO_VAULT`, `HIPPO_BIND`, `HIPPO_AUTH_TOKEN`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`. See [Configuration](../reference/config.md).
 
 ## Record and recall
 

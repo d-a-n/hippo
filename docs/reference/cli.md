@@ -42,7 +42,7 @@ Hippo — long-term agent memory on RelateDB
 
 ###### **Options:**
 
-* `--config <CONFIG>` — Path to hippo.toml
+* `--config <CONFIG>` — Config file (default: ~/.hippo/hippo.toml, beside the vault)
 
 
 

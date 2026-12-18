@@ -22,7 +22,7 @@ flowchart TB
 
 ## Vault as source of truth
 
-Every durable fact is a Markdown note in the vault. The default directory is `~/.hippo/vault` (override with `vault.path`, `HIPPO_VAULT`, or `--vault`). The graph index is a sidecar; if you rebuild or migrate, the `.md` files remain authoritative. Enable `[git]` to checkpoint and sync the vault like any other repo.
+Every durable fact is a Markdown note in the vault. The default directory is `~/.hippo/vault` (override with `vault.path`, `HIPPO_VAULT`, or `--vault`). Settings live in `~/.hippo/hippo.toml` next to that vault (`--config`, `HIPPO_CONFIG`, or `HIPPO_*` environment variables override them). The graph index is a sidecar; if you rebuild or migrate, the `.md` files remain authoritative. Enable `[git]` to checkpoint and sync the vault like any other repo.
 
 ## Episodes vs memories
 
