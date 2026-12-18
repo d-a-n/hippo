@@ -1,12 +1,15 @@
 name: Release
 
+# Conventional-commit version bump + GitHub Release, without opening a PR.
+# (GITHUB_TOKEN can push tags/releases with contents:write, but many repos
+# disallow Actions from creating PRs — which breaks release-please.)
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
-  pull-requests: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -16,23 +19,189 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  release-please:
+  version:
     name: Version bump (conventional commits)
     runs-on: ubuntu-latest
     outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
+      release_created: ${{ steps.bump.outputs.release_created }}
+      tag_name: ${{ steps.bump.outputs.tag_name }}
     steps:
-      - uses: googleapis/release-please-action@v4
-        id: release
+      - uses: actions/checkout@v7
         with:
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
+          fetch-depth: 0
+          # Needed so the bump commit can trigger subsequent workflows if desired.
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Bump version from conventional commits
+        id: bump
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import json, os, re, subprocess, tomllib
+          from datetime import date
+          from pathlib import Path
+
+          def sh(*args, check=True):
+              return subprocess.run(args, check=check, text=True, capture_output=True)
+
+          def out(*args):
+              r = sh(*args)
+              return r.stdout.strip()
+
+          # Current version from workspace manifest / Cargo.toml
+          cargo = tomllib.loads(Path("Cargo.toml").read_text())
+          current = cargo["workspace"]["package"]["version"]
+          manifest_path = Path(".release-please-manifest.json")
+          if manifest_path.exists():
+              manifest = json.loads(manifest_path.read_text())
+              current = manifest.get(".", current)
+
+          tags = out("git", "tag", "--list", "v*", "--sort=-v:refname").splitlines()
+          last_tag = tags[0] if tags else ""
+          range_spec = f"{last_tag}..HEAD" if last_tag else "HEAD"
+
+          log = out("git", "log", range_spec, "--pretty=%s")
+          subjects = [s for s in log.splitlines() if s.strip()]
+
+          # Ignore pure chore/docs/ci/test unless they are release commits we made.
+          bump = None  # "major" | "minor" | "patch"
+          for s in subjects:
+              lower = s.lower()
+              if re.match(r"^(feat|fix|perf|refactor)(\(.+\))?!:", lower) or "breaking change" in lower:
+                  bump = "major"
+                  break
+              if re.match(r"^feat(\(.+\))?:", lower):
+                  bump = "minor" if bump != "major" else bump
+              elif re.match(r"^(fix|perf)(\(.+\))?:", lower):
+                  if bump is None:
+                      bump = "patch"
+
+          # First release: if no tags yet, publish current version once when we have history.
+          first_release = not last_tag
+          if first_release:
+              # Already at 0.1.0 with changelog — tag current without further bump.
+              next_ver = current
+          elif bump is None:
+              print("No releasable conventional commits since", last_tag or "start")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                  f.write("release_created=false\n")
+                  f.write("tag_name=\n")
+              raise SystemExit(0)
+          else:
+              major, minor, patch = (int(x) for x in current.split("."))
+              # Pre-1.0: treat feat as minor, fix as patch (same as release-please bump-minor-pre-major).
+              if bump == "major" and major == 0:
+                  bump = "minor"
+              if bump == "major":
+                  major, minor, patch = major + 1, 0, 0
+              elif bump == "minor":
+                  minor, patch = minor + 1, 0
+              else:
+                  patch += 1
+              next_ver = f"{major}.{minor}.{patch}"
+
+          tag = f"v{next_ver}"
+          if tag in tags or out("git", "tag", "--list", tag):
+              print(f"Tag {tag} already exists; skipping")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                  f.write("release_created=false\n")
+                  f.write(f"tag_name={tag}\n")
+              raise SystemExit(0)
+
+          print(f"Releasing {current} -> {next_ver} (first={first_release}, bump={bump})")
+
+          # Update Cargo.toml workspace.package.version
+          text = Path("Cargo.toml").read_text()
+          text2, n = re.subn(
+              r'(?m)^(\[workspace\.package\]\n(?:.*\n)*?version\s*=\s*)"[^"]*"',
+              rf'\1"{next_ver}"',
+              text,
+              count=1,
+          )
+          if n != 1:
+              # Fallback: first version = line under workspace.package
+              text2, n = re.subn(
+                  r'(?m)^(version\s*=\s*)"[0-9]+\.[0-9]+\.[0-9]+"',
+                  rf'\1"{next_ver}"',
+                  text,
+                  count=1,
+              )
+          if n != 1:
+              raise SystemExit(f"failed to bump Cargo.toml version ({n} replacements)")
+          Path("Cargo.toml").write_text(text2)
+
+          manifest_path.write_text(json.dumps({".": next_ver}, indent=2) + "\n")
+
+          # Prepend CHANGELOG section
+          cl = Path("CHANGELOG.md")
+          body = cl.read_text() if cl.exists() else "# Changelog\n"
+          section = f"## [{next_ver}] — {date.today().isoformat()}\n\n"
+          bullets = []
+          for s in subjects:
+              if re.match(r"^(feat|fix|perf|refactor)(\(.+\))?!:?", s, re.I):
+                  bullets.append(f"- {s}")
+          if not bullets:
+              bullets = [f"- Release {next_ver}"]
+          section += "\n".join(bullets) + "\n\n"
+          if "## [" in body:
+              # Insert after title block
+              parts = body.split("\n", 2)
+              if body.startswith("# "):
+                  rest = body.split("\n", 1)[1].lstrip("\n")
+                  body = body.split("\n", 1)[0] + "\n\n" + section + rest.lstrip()
+                  # Avoid duplicating if naive; rewrite cleanly:
+              idx = body.find("\n## [")
+              if idx != -1:
+                  title = body[: idx + 1]
+                  body = title + "\n" + section + body[idx + 1 :].lstrip("\n")
+              else:
+                  body = section + body
+          else:
+              body = "# Changelog\n\n" + section
+          # Simpler reliable rewrite:
+          lines = Path("CHANGELOG.md").read_text().splitlines(True) if cl.exists() else ["# Changelog\n", "\n"]
+          out_lines = []
+          inserted = False
+          for i, line in enumerate(lines):
+              out_lines.append(line)
+              if not inserted and line.startswith("# "):
+                  out_lines.append("\n")
+                  out_lines.append(section)
+                  inserted = True
+          if not inserted:
+              out_lines.insert(0, "# Changelog\n\n" + section)
+          cl.write_text("".join(out_lines))
+
+          notes = "\n".join(bullets)
+          Path("/tmp/release-notes.md").write_text(f"## Hippo {next_ver}\n\n{notes}\n")
+
+          sh("git", "config", "user.name", "github-actions[bot]")
+          sh("git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
+          sh("git", "add", "Cargo.toml", ".release-please-manifest.json", "CHANGELOG.md")
+          # Skip empty
+          status = out("git", "status", "--porcelain")
+          if status:
+              sh("git", "commit", "-m", f"chore: release {next_ver}")
+              # Pull rebase in case of race, then push
+              sh("git", "pull", "--rebase", "origin", "main", check=False)
+              sh("git", "push", "origin", "HEAD:main")
+          sh("git", "tag", "-a", tag, "-m", f"Release {next_ver}")
+          sh("git", "push", "origin", tag)
+
+          # Create GitHub release (assets attached by publish job)
+          sh("gh", "release", "create", tag, "--title", f"v{next_ver}", "--notes-file", "/tmp/release-notes.md")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("release_created=true\n")
+              f.write(f"tag_name={tag}\n")
+          PY
 
   publish:
     name: Build & publish ${{ matrix.target }}
-    needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
+    needs: version
+    if: needs.version.outputs.release_created == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -48,6 +217,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.tag_name }}
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -66,7 +237,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${{ needs.release-please.outputs.tag_name }}"
+          TAG="${{ needs.version.outputs.tag_name }}"
           BIN="target/${{ matrix.target }}/release/hippo"
           STAGE="hippo-${TAG}-${{ matrix.target }}"
           mkdir -p "$STAGE"
@@ -84,7 +255,7 @@ jobs:
       - name: Upload release assets
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.release-please.outputs.tag_name }}
+          tag_name: ${{ needs.version.outputs.tag_name }}
           files: |
             ${{ env.ARCHIVE }}
             ${{ env.ARCHIVE }}.sha256
