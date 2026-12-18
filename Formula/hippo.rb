@@ -4,7 +4,7 @@
 class Hippo < Formula
   desc "Long-term memory for coding agents"
   homepage "https://github.com/d-a-n/hippo"
-  version "0.2.0"
+  version "0.2.1"
   license "Apache-2.0"
 
   livecheck do
@@ -14,25 +14,25 @@ class Hippo < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/d-a-n/hippo/releases/download/v0.2.0/hippo-v0.2.0-aarch64-apple-darwin.tar.gz"
-      sha256 "97996ea2bfb76cdffbf60d5dd0114318e474607f274ac8eabd1dacb4976c8ef9"
+      url "https://github.com/d-a-n/hippo/releases/download/v0.2.1/hippo-v0.2.1-aarch64-apple-darwin.tar.gz"
+      sha256 "5941bcee55b4331aed91335cc1e98995ad31bf0ab6415cfb546d44627ae0ea86"
     end
     on_intel do
       # No prebuilt Intel macOS binary yet — build from the release tag.
-      url "https://github.com/d-a-n/hippo/archive/refs/tags/v0.2.0.tar.gz"
-      sha256 "b8878d8bf4f67c12f197c35525b1bfa6a74e5ab76631d4c05120f182a2533e55"
+      url "https://github.com/d-a-n/hippo/archive/refs/tags/v0.2.1.tar.gz"
+      sha256 "642981cd7b218a3efc18fe8932db0a37cae63dccc92c1a1dd98fab3a368698dc"
       depends_on "rust" => :build
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/d-a-n/hippo/releases/download/v0.2.0/hippo-v0.2.0-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "9453547ea40ed88b53a31c9dbaf8ad013e59d90444e123120dea549584891e50"
+      url "https://github.com/d-a-n/hippo/releases/download/v0.2.1/hippo-v0.2.1-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "bde80837a4f8f5e426a16c8483ed0a8b3ef8b1ab613d6c1dba4abf4f1ea725dd"
     end
     on_intel do
-      url "https://github.com/d-a-n/hippo/releases/download/v0.2.0/hippo-v0.2.0-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "c73bfcb9e10d6ec91afa9ac62bbd75568ee223abb93503b3d2bc5b164367eb01"
+      url "https://github.com/d-a-n/hippo/releases/download/v0.2.1/hippo-v0.2.1-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "25d5b054eb5dabae77a3860419871d4843b055688e5fc9a93d3bdb4f0e5249c3"
     end
   end
 
