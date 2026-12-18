@@ -4,7 +4,7 @@
 class Hippo < Formula
   desc "Long-term memory for coding agents"
   homepage "https://github.com/d-a-n/hippo"
-  version "0.2.1"
+  version "0.3.0"
   license "Apache-2.0"
 
   livecheck do
@@ -16,19 +16,19 @@ class Hippo < Formula
   # Intel Mac is not supported.
   on_macos do
     on_arm do
-      url "https://github.com/d-a-n/hippo/releases/download/v0.2.1/hippo-v0.2.1-aarch64-apple-darwin.tar.gz"
-      sha256 "5941bcee55b4331aed91335cc1e98995ad31bf0ab6415cfb546d44627ae0ea86"
+      url "https://github.com/d-a-n/hippo/releases/download/v0.3.0/hippo-v0.3.0-aarch64-apple-darwin.tar.gz"
+      sha256 "e813b49bfc9fd840d3c6e959ded4e69003e90892b0a27493922a7cb81d87e90b"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/d-a-n/hippo/releases/download/v0.2.1/hippo-v0.2.1-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "bde80837a4f8f5e426a16c8483ed0a8b3ef8b1ab613d6c1dba4abf4f1ea725dd"
+      url "https://github.com/d-a-n/hippo/releases/download/v0.3.0/hippo-v0.3.0-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "9feb11edf082aa52d66d0ad8602a4044c6d990e91ae58cd3753a3ad280609c99"
     end
     on_intel do
-      url "https://github.com/d-a-n/hippo/releases/download/v0.2.1/hippo-v0.2.1-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "25d5b054eb5dabae77a3860419871d4843b055688e5fc9a93d3bdb4f0e5249c3"
+      url "https://github.com/d-a-n/hippo/releases/download/v0.3.0/hippo-v0.3.0-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "4c13ea4815c8c31648a0c14d1cb115961df9354466e9a7898a4a0a19a994a1a2"
     end
   end
 
