@@ -1,0 +1,11 @@
+/target/
+**/*.rs.bk
+.DS_Store
+hippo.toml
+*.auth-token
+.idea/
+.vscode/
+.cursor/
+memory-vault/
+*.swp
+Cargo.lock.bak

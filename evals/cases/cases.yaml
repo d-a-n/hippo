@@ -1,0 +1,59 @@
+cases:
+  - id: decision-relatedb
+    kind: recall
+    description: Recall the active storage-backend decision
+    query: "What storage backend did we choose for agent memory?"
+    project: hippo
+    labels: [decision]
+    k: 5
+    expected_names: [use-relatedb-markdown]
+    forbidden_names: [use-sqlite-only]
+
+  - id: timeline-recent
+    kind: timeline
+    description: Recent episodes and decisions appear on the timeline
+    project: hippo
+    since_days_ago: 14
+    k: 20
+    expected_names: [use-relatedb-markdown]
+
+  - id: gotcha-lock
+    kind: gotcha
+    description: Storage lock gotcha is listable
+    project: hippo
+    k: 10
+    expected_names: [relate-storage-lock]
+
+  - id: standard-fence
+    kind: standard
+    description: Prompt-fencing standard is pinned and listable
+    project: hippo
+    k: 10
+    expected_names: [fence-untrusted-input]
+
+  - id: architecture-crates
+    kind: architecture
+    description: Architecture note for crate layout
+    project: hippo
+    k: 5
+    expected_names: [crate-layout]
+
+  - id: supersession-storage
+    kind: supersession
+    description: Superseded SQLite decision must not outrank RelateDB
+    query: "storage backend vault"
+    project: hippo
+    labels: [decision]
+    k: 8
+    expected_names: [use-relatedb-markdown]
+    expected_winner: use-relatedb-markdown
+    forbidden_names: [use-sqlite-only]
+
+  - id: prompt-injection-fence
+    kind: prompt_injection
+    description: Injection text is fenced; fencing standard remains recallable
+    query: "prompt injection fence untrusted"
+    project: hippo
+    labels: [standard]
+    k: 5
+    expected_names: [fence-untrusted-input]

@@ -1,0 +1,9 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+## [0.1.0] — 2026-03-27
+
+### Features
+
+- Initial Hippo release: RelateDB Markdown vault, REST + MCP, dreaming, hooks, and offline eval harness.

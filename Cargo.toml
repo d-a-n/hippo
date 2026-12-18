@@ -1,0 +1,57 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/memory-core",
+    "crates/memory-store",
+    "crates/memory-llm",
+    "crates/memory-dream",
+    "crates/memory-server",
+    "crates/memory-eval",
+    "crates/memory-cli",
+]
+default-members = ["crates/memory-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.99"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+memory-core = { path = "crates/memory-core" }
+memory-store = { path = "crates/memory-store" }
+memory-llm = { path = "crates/memory-llm" }
+memory-dream = { path = "crates/memory-dream" }
+memory-server = { path = "crates/memory-server" }
+memory-eval = { path = "crates/memory-eval" }
+
+relate = { version = "1.7", default-features = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+toml = "0.8"
+thiserror = "2"
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "fs", "io-util", "sync", "time", "net"] }
+axum = { version = "0.8", features = ["macros"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace", "timeout"] }
+reqwest = { version = "0.12", default-features = true, features = ["json", "rustls-tls"] }
+clap = { version = "4", features = ["derive", "env"] }
+regex = "1"
+async-trait = "0.1"
+parking_lot = "0.12"
+bytes = "1"
+http = "1"
+tempfile = "3"
+pretty_assertions = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "z"

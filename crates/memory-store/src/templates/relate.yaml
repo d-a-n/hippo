@@ -1,0 +1,4 @@
+version: 1
+folder:
+  codec: markdown
+  ontology: ontology.yaml

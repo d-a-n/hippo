@@ -1,0 +1,29 @@
+[package]
+name = "memory-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "REST + MCP + hooks server for Hippo"
+
+[dependencies]
+memory-core = { workspace = true }
+memory-store = { workspace = true }
+memory-llm = { workspace = true }
+memory-dream = { workspace = true }
+relate = { workspace = true }
+axum = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+parking_lot = { workspace = true }
+http = { workspace = true }
+bytes = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,0 +1,36 @@
+# Dependabot version updates with a 7-day minimum package age (cooldown)
+# so freshly published crates/actions aren't auto-adopted until they've
+# had time to be scrutinized / yanked if malicious. Security updates are
+# not delayed by cooldown.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    labels:
+      - dependencies
+      - rust
+    commit-message:
+      prefix: chore(deps)
+    cooldown:
+      default-days: 7
+      semver-major-days: 7
+      semver-minor-days: 7
+      semver-patch-days: 7
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - github-actions
+    commit-message:
+      prefix: chore(deps)
+    cooldown:
+      default-days: 7

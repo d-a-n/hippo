@@ -1,0 +1,28 @@
+[package]
+name = "memory-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository = "https://github.com/d-a-n/hippo"
+description = "hippo command line interface"
+
+[[bin]]
+name = "hippo"
+path = "src/main.rs"
+
+[dependencies]
+memory-core = { workspace = true }
+memory-store = { workspace = true }
+memory-llm = { workspace = true }
+memory-dream = { workspace = true }
+memory-server = { workspace = true }
+memory-eval = { workspace = true }
+clap = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+reqwest = { workspace = true }

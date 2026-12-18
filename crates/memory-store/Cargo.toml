@@ -1,0 +1,21 @@
+[package]
+name = "memory-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "RelateDB Markdown vault store and Cypher repository"
+
+[dependencies]
+memory-core = { workspace = true }
+relate = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+tracing = { workspace = true }
+parking_lot = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+memory-core = { workspace = true }
+serde_json = { workspace = true }

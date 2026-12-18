@@ -1,0 +1,38 @@
+[vault]
+path = "./memory-vault"
+
+[server]
+bind = "127.0.0.1:8765"
+# auth_token = "change-me"
+mcp_enabled = true
+session_brief_max_chars = 6000
+
+[llm]
+# OpenAI-compatible
+# base_url = "https://api.openai.com/v1"
+# api_key = "sk-..."
+chat_model = "gpt-4.1-mini"
+embed_model = "text-embedding-3-small"
+embed_dimensions = 1536
+timeout_secs = 120
+
+[dream]
+enabled = false
+idle_window_secs = 300
+max_clusters_per_run = 8
+min_cold_pages = 3
+episode_compact_after_days = 90
+contradiction_band_min = 0.45
+contradiction_band_max = 0.80
+auto_git_commit = false
+
+[git]
+enabled = false
+remote = "origin"
+branch = "main"
+
+[retrieval]
+rrf_constant = 60.0
+vector_weight = 0.7
+fulltext_weight = 0.3
+authority_boost = 1.15

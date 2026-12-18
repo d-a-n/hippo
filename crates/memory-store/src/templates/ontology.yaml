@@ -1,0 +1,99 @@
+schema: https://neo4j.com/docs/ontology-graph-spec/1.1.0/schema.json
+id: hippo
+version: "1"
+description: Hippo long-term agent memory — people, projects, episodes, and bi-temporal memories.
+nodes:
+  Person:
+    label: Person
+    description: A person who decides, authors, or is mentioned.
+    properties:
+      name: {type: STRING, key: true}
+      displayName: {type: STRING}
+      role: {type: STRING}
+      body: {type: STRING}
+  Project:
+    label: Project
+    description: A software project or codebase.
+    properties:
+      name: {type: STRING, key: true}
+      repo: {type: STRING}
+      description: {type: STRING}
+      body: {type: STRING}
+  Topic:
+    label: Topic
+    description: A subject area or decision theme.
+    properties:
+      name: {type: STRING, key: true}
+      description: {type: STRING}
+      body: {type: STRING}
+  Decision:
+    label: Decision
+    description: A recorded decision with grounds and provenance.
+    properties:
+      name: {type: STRING, key: true}
+      title: {type: STRING}
+      status: {type: STRING}
+      slot: {type: STRING}
+      body: {type: STRING}
+      grounds: {type: STRING}
+      alternatives: {type: STRING}
+      pinned: {type: BOOLEAN}
+  Architecture:
+    label: Architecture
+    description: Architecture notes for a project component.
+    properties:
+      name: {type: STRING, key: true}
+      title: {type: STRING}
+      component: {type: STRING}
+      status: {type: STRING}
+      body: {type: STRING}
+      components: {type: STRING}
+      data_flow: {type: STRING}
+      pinned: {type: BOOLEAN}
+  Gotcha:
+    label: Gotcha
+    description: A catch or learning.
+    properties:
+      name: {type: STRING, key: true}
+      title: {type: STRING}
+      severity: {type: STRING}
+      category: {type: STRING}
+      status: {type: STRING}
+      body: {type: STRING}
+      symptom: {type: STRING}
+      root_cause: {type: STRING}
+      fix: {type: STRING}
+      pinned: {type: BOOLEAN}
+  Standard:
+    label: Standard
+    description: Coding or architectural standard.
+    properties:
+      name: {type: STRING, key: true}
+      title: {type: STRING}
+      scope: {type: STRING}
+      category: {type: STRING}
+      status: {type: STRING}
+      body: {type: STRING}
+      rationale: {type: STRING}
+      examples: {type: STRING}
+      pinned: {type: BOOLEAN}
+  Fact:
+    label: Fact
+    description: An atomic bi-temporal fact.
+    properties:
+      name: {type: STRING, key: true}
+      text: {type: STRING}
+      slot: {type: STRING}
+      status: {type: STRING}
+      body: {type: STRING}
+      pinned: {type: BOOLEAN}
+  Episode:
+    label: Episode
+    description: Raw captured Slack message, coding session, or note.
+    properties:
+      name: {type: STRING, key: true}
+      source: {type: STRING}
+      idempotencyKey: {type: STRING}
+      body: {type: STRING}
+      summary: {type: STRING}
+relationships: {}
