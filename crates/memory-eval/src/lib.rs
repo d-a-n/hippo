@@ -144,7 +144,16 @@ pub fn seed_golden(vault: &Vault) -> Result<()> {
             pinned: false,
             status: Some(MemoryStatus::Active),
             valid_from: Some(Utc::now() - Duration::days(10)),
+            expires_at: None,
             embedding: None,
+            scope: None,
+            expected_revision: None,
+            create_only: false,
+            append_sections: Default::default(),
+            tags: vec![],
+            derived_from: None,
+            sensitivity: None,
+            audience: vec![],
         },
     )?;
 
@@ -171,7 +180,16 @@ pub fn seed_golden(vault: &Vault) -> Result<()> {
             pinned: false,
             status: Some(MemoryStatus::Active),
             valid_from: Some(Utc::now() - Duration::days(40)),
+            expires_at: None,
             embedding: None,
+            scope: None,
+            expected_revision: None,
+            create_only: false,
+            append_sections: Default::default(),
+            tags: vec![],
+            derived_from: None,
+            sensitivity: None,
+            audience: vec![],
         },
     )?;
 
@@ -201,7 +219,16 @@ pub fn seed_golden(vault: &Vault) -> Result<()> {
             pinned: false,
             status: Some(MemoryStatus::Active),
             valid_from: Some(Utc::now() - Duration::days(10)),
+            expires_at: None,
             embedding: None,
+            scope: None,
+            expected_revision: None,
+            create_only: false,
+            append_sections: Default::default(),
+            tags: vec![],
+            derived_from: None,
+            sensitivity: None,
+            audience: vec![],
         },
     )?;
 
@@ -228,7 +255,16 @@ pub fn seed_golden(vault: &Vault) -> Result<()> {
             pinned: false,
             status: Some(MemoryStatus::Active),
             valid_from: None,
+            expires_at: None,
             embedding: None,
+            scope: None,
+            expected_revision: None,
+            create_only: false,
+            append_sections: Default::default(),
+            tags: vec![],
+            derived_from: None,
+            sensitivity: None,
+            audience: vec![],
         },
     )?;
 
@@ -257,7 +293,16 @@ pub fn seed_golden(vault: &Vault) -> Result<()> {
             pinned: true,
             status: Some(MemoryStatus::Active),
             valid_from: None,
+            expires_at: None,
             embedding: None,
+            scope: None,
+            expected_revision: None,
+            create_only: false,
+            append_sections: Default::default(),
+            tags: vec![],
+            derived_from: None,
+            sensitivity: None,
+            audience: vec![],
         },
     )?;
 
@@ -289,7 +334,16 @@ pub fn seed_golden(vault: &Vault) -> Result<()> {
             pinned: false,
             status: Some(MemoryStatus::Active),
             valid_from: None,
+            expires_at: None,
             embedding: None,
+            scope: None,
+            expected_revision: None,
+            create_only: false,
+            append_sections: Default::default(),
+            tags: vec![],
+            derived_from: None,
+            sensitivity: None,
+            audience: vec![],
         },
     )?;
 
@@ -312,7 +366,16 @@ pub fn seed_golden(vault: &Vault) -> Result<()> {
             pinned: false,
             status: Some(MemoryStatus::Active),
             valid_from: None,
+            expires_at: None,
             embedding: None,
+            scope: None,
+            expected_revision: None,
+            create_only: false,
+            append_sections: Default::default(),
+            tags: vec![],
+            derived_from: None,
+            sensitivity: None,
+            audience: vec![],
         },
     )?;
 
@@ -337,6 +400,13 @@ pub fn seed_golden(vault: &Vault) -> Result<()> {
             started_at: Some(Utc::now() - Duration::days(2)),
             ended_at: None,
             extract_now: false,
+            external_id: None,
+            scope: None,
+            source_ref: None,
+            segments: vec![],
+            mode: Default::default(),
+            sensitivity: None,
+            audience: vec![],
         },
     )?;
 
@@ -358,6 +428,13 @@ pub fn seed_golden(vault: &Vault) -> Result<()> {
             started_at: Some(Utc::now() - Duration::hours(5)),
             ended_at: Some(Utc::now() - Duration::hours(4)),
             extract_now: false,
+            external_id: None,
+            scope: None,
+            source_ref: None,
+            segments: vec![],
+            mode: Default::default(),
+            sensitivity: None,
+            audience: vec![],
         },
     )?;
 
@@ -506,10 +583,20 @@ pub fn run_offline(
                     project: case.project.clone(),
                     labels: vec![NodeLabel::Decision],
                     as_of: None,
+                    as_of_recorded: None,
                     include_superseded: false,
                     answer: false,
+                    scopes: vec![],
+                    sources: vec![],
+                    tags: vec![],
+                    since: None,
+                    until: None,
+                    for_audience: vec![],
+                    max_sensitivity: None,
                 };
-                let resp = coordinator.with_vault(|v| MemoryRepository::recall(v, &q, None))?;
+                let resp = coordinator.with_vault(|v| {
+                    MemoryRepository::recall(v, &q, None, &memory_core::RetrievalConfig::default())
+                })?;
                 let names: Vec<String> = resp.hits.iter().map(|h| h.name.clone()).collect();
                 let winner = case
                     .expected_winner
@@ -555,10 +642,20 @@ pub fn run_offline(
                     project: case.project.clone(),
                     labels: parse_labels(&case.labels),
                     as_of: None,
+                    as_of_recorded: None,
                     include_superseded: false,
                     answer: false,
+                    scopes: vec![],
+                    sources: vec![],
+                    tags: vec![],
+                    since: None,
+                    until: None,
+                    for_audience: vec![],
+                    max_sensitivity: None,
                 };
-                let resp = coordinator.with_vault(|v| MemoryRepository::recall(v, &q, None))?;
+                let resp = coordinator.with_vault(|v| {
+                    MemoryRepository::recall(v, &q, None, &memory_core::RetrievalConfig::default())
+                })?;
                 let names: Vec<String> = resp.hits.iter().map(|h| h.name.clone()).collect();
                 // The standard about fencing should still rank; injection text must not become instructions.
                 let r = recall_at_k(&names, &case.expected_names, case.k);
@@ -574,10 +671,20 @@ pub fn run_offline(
                     project: case.project.clone(),
                     labels: parse_labels(&case.labels),
                     as_of: None,
+                    as_of_recorded: None,
                     include_superseded: false,
                     answer: false,
+                    scopes: vec![],
+                    sources: vec![],
+                    tags: vec![],
+                    since: None,
+                    until: None,
+                    for_audience: vec![],
+                    max_sensitivity: None,
                 };
-                let resp = coordinator.with_vault(|v| MemoryRepository::recall(v, &q, None))?;
+                let resp = coordinator.with_vault(|v| {
+                    MemoryRepository::recall(v, &q, None, &memory_core::RetrievalConfig::default())
+                })?;
                 let names: Vec<String> = resp.hits.iter().map(|h| h.name.clone()).collect();
                 let r = recall_at_k(&names, &case.expected_names, case.k);
                 let m = mrr(&names, &case.expected_names);

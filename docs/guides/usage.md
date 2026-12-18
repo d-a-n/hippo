@@ -55,6 +55,8 @@ Prefer MCP tools from an agent, or call REST while the daemon runs:
 curl -s -X POST http://127.0.0.1:8765/api/v1/recall \
   -H 'content-type: application/json' \
   -d '{"query":"auth token","project":"hippo","k":8}'
+# `project` returns only notes in that project.
+# `as_of` is valid time; `as_of_recorded` is when the vault wrote the note.
 
 # list decisions
 curl -s 'http://127.0.0.1:8765/api/v1/decisions?project=hippo&limit=20'
@@ -93,6 +95,38 @@ hippo agent-plugins uninstall all
 ```
 
 Plugins expect the daemon on `127.0.0.1:8765` (`brew services` after a Homebrew install, or `hippo serve`). Details: [Integration](integration.md).
+
+## Vault operations
+
+```bash
+hippo check
+hippo hook doctor --transcript /path/to/session.jsonl
+hippo reindex
+hippo lint default
+hippo purge hippo://default/decision/old-note
+hippo merge ada grace
+hippo backup ~/Backups/hippo-vault
+hippo restore ~/Backups/hippo-vault
+```
+
+`purge` removes the note and leaves a tombstone on the change feed. The git history of the vault still contains the old text; rewriting that history is a manual git operation. `reindex` rebuilds gitignored `Chunk/` notes from episode segments. `lint` exits non-zero when a scope has a memory with no episode provenance or a contradiction link. `backup` and `restore` need the daemon stopped, because they open the vault.
+
+A repo can pin its coding-agent scope with a `.hippo.toml` at the root:
+
+```toml
+scope = "code/github-com/acme/api"
+```
+
+Without that file, session hooks derive `code/<host>/<owner>/<repo>` from `origin`.
+
+## Container
+
+The repo `Dockerfile` builds the `hippo` binary and serves on `0.0.0.0:8765`. A non-loopback bind needs a token:
+
+```bash
+docker build -t hippo .
+docker run --rm -p 8765:8765 -v hippo-vault:/data -e HIPPO_AUTH_TOKEN=secret hippo
+```
 
 ## Offline eval
 

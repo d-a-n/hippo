@@ -13,6 +13,7 @@ This document contains the help content for the `hippo` command-line program.
 * [`hippo hook`↴](#hippo-hook)
 * [`hippo hook run`↴](#hippo-hook-run)
 * [`hippo hook session-start`↴](#hippo-hook-session-start)
+* [`hippo hook doctor`↴](#hippo-hook-doctor)
 * [`hippo hook session-end`↴](#hippo-hook-session-end)
 * [`hippo dream`↴](#hippo-dream)
 * [`hippo sync`↴](#hippo-sync)
@@ -22,6 +23,20 @@ This document contains the help content for the `hippo` command-line program.
 * [`hippo status`↴](#hippo-status)
 * [`hippo doctor`↴](#hippo-doctor)
 * [`hippo eval`↴](#hippo-eval)
+* [`hippo replicate`↴](#hippo-replicate)
+* [`hippo export`↴](#hippo-export)
+* [`hippo import`↴](#hippo-import)
+* [`hippo import ai-memory`↴](#hippo-import-ai-memory)
+* [`hippo import notes`↴](#hippo-import-notes)
+* [`hippo token`↴](#hippo-token)
+* [`hippo token create`↴](#hippo-token-create)
+* [`hippo purge`↴](#hippo-purge)
+* [`hippo reindex`↴](#hippo-reindex)
+* [`hippo lint`↴](#hippo-lint)
+* [`hippo backup`↴](#hippo-backup)
+* [`hippo restore`↴](#hippo-restore)
+* [`hippo check`↴](#hippo-check)
+* [`hippo merge`↴](#hippo-merge)
 
 ## `hippo`
 
@@ -41,6 +56,17 @@ Hippo — long-term agent memory on RelateDB
 * `status` — Print vault / LLM status
 * `doctor` — Quick health checks (vault files, config, LLM)
 * `eval` — Offline eval / regression gate
+* `replicate` — Pull a remote change feed into this vault
+* `export` — Export notes as NDJSON
+* `import` — Import notes or an ai-memory workspace
+* `token` — Create a hashed capability token
+* `purge` — Delete a note and leave a body-less tombstone. Git history is left intact
+* `reindex` — Rebuild derived chunk notes from episode segments
+* `lint` — Report missing provenance and contradictions in one scope
+* `backup` — Copy the vault after a checkpoint
+* `restore` — Copy a backup over the vault path
+* `check` — Validate the config file
+* `merge` — Archive one person into another
 
 ###### **Options:**
 
@@ -98,6 +124,7 @@ Coding-agent session hooks (plugin launcher entry: `hippo hook run`)
 
 * `run` — Plugin lifecycle entry (reads event JSON on stdin; talks to daemon over HTTP)
 * `session-start` — Emit a session brief for the given project (local vault)
+* `doctor` — Check the hook token, the vault, and an optional transcript path
 * `session-end` — Ingest an episode from JSON on stdin (or --body)
 
 
@@ -129,6 +156,18 @@ Emit a session brief for the given project (local vault)
 
 * `--project <PROJECT>`
 * `--vault <VAULT>`
+
+
+
+## `hippo hook doctor`
+
+Check the hook token, the vault, and an optional transcript path
+
+**Usage:** `hippo hook doctor [OPTIONS]`
+
+###### **Options:**
+
+* `--transcript <TRANSCRIPT>` — Transcript file the hook would read
 
 
 
@@ -247,6 +286,225 @@ Offline eval / regression gate
 * `--compare <COMPARE>`
 * `--vault-template <VAULT_TEMPLATE>`
 * `--live` — Reserved: hit a live server (not yet implemented; runs offline)
+
+
+
+## `hippo replicate`
+
+Pull a remote change feed into this vault
+
+**Usage:** `hippo replicate [OPTIONS] --from <FROM>`
+
+###### **Options:**
+
+* `--from <FROM>` — Remote Hippo base URL
+* `--scopes <SCOPES>` — Comma-separated scope globs
+
+  Default value: `*`
+* `--token <TOKEN>` — Bearer token for the remote
+* `--vault <VAULT>`
+
+
+
+## `hippo export`
+
+Export notes as NDJSON
+
+**Usage:** `hippo export [OPTIONS]`
+
+###### **Options:**
+
+* `--since <SINCE>`
+
+  Default value: `0`
+* `--scopes <SCOPES>`
+
+  Default value: `*`
+* `--vault <VAULT>`
+
+
+
+## `hippo import`
+
+Import notes or an ai-memory workspace
+
+**Usage:** `hippo import <COMMAND>`
+
+###### **Subcommands:**
+
+* `ai-memory` — Import an ai-memory markdown tree or HTTP export
+* `notes` — Import an NDJSON file of exported notes
+
+
+
+## `hippo import ai-memory`
+
+Import an ai-memory markdown tree or HTTP export
+
+**Usage:** `hippo import ai-memory [OPTIONS] --url <URL> --workspace <WORKSPACE>`
+
+###### **Options:**
+
+* `--url <URL>` — Directory of pages, or an http(s) URL
+* `--token-file <TOKEN_FILE>` — Bearer token file for an HTTP export
+* `--workspace <WORKSPACE>` — Workspace mapped to the scope prefix
+* `--dry-run`
+* `--vault <VAULT>`
+
+
+
+## `hippo import notes`
+
+Import an NDJSON file of exported notes
+
+**Usage:** `hippo import notes [OPTIONS] <PATH>`
+
+###### **Arguments:**
+
+* `<PATH>`
+
+###### **Options:**
+
+* `--dry-run`
+* `--vault <VAULT>`
+
+
+
+## `hippo token`
+
+Create a hashed capability token
+
+**Usage:** `hippo token <COMMAND>`
+
+###### **Subcommands:**
+
+* `create` — Print a new bearer secret and the `[[server.tokens]]` block that stores its hash
+
+
+
+## `hippo token create`
+
+Print a new bearer secret and the `[[server.tokens]]` block that stores its hash
+
+**Usage:** `hippo token create [OPTIONS] --name <NAME>`
+
+###### **Options:**
+
+* `--name <NAME>` — Name written to the audit log
+* `--caps <CAPS>` — Comma-separated capabilities: read, ingest, record, feedback, curate, admin
+
+  Default value: `read,ingest`
+* `--read-scopes <READ_SCOPES>` — Scope globs this token may read
+
+  Default value: `*`
+* `--write-scopes <WRITE_SCOPES>` — Scope globs this token may write
+
+  Default value: ``
+* `--max-sensitivity <MAX_SENSITIVITY>` — Highest sensitivity this token may read
+
+  Default value: `restricted`
+* `--write` — Append the snippet to the config file
+
+
+
+## `hippo purge`
+
+Delete a note and leave a body-less tombstone. Git history is left intact
+
+**Usage:** `hippo purge [OPTIONS] <ID>`
+
+###### **Arguments:**
+
+* `<ID>` — Public id `hippo://<scope>/<label>/<slug>`
+
+###### **Options:**
+
+* `--vault <VAULT>`
+
+
+
+## `hippo reindex`
+
+Rebuild derived chunk notes from episode segments
+
+**Usage:** `hippo reindex [OPTIONS]`
+
+###### **Options:**
+
+* `--vault <VAULT>`
+
+
+
+## `hippo lint`
+
+Report missing provenance and contradictions in one scope
+
+**Usage:** `hippo lint [OPTIONS] <SCOPE>`
+
+###### **Arguments:**
+
+* `<SCOPE>`
+
+###### **Options:**
+
+* `--vault <VAULT>`
+
+
+
+## `hippo backup`
+
+Copy the vault after a checkpoint
+
+**Usage:** `hippo backup [OPTIONS] <DEST>`
+
+###### **Arguments:**
+
+* `<DEST>`
+
+###### **Options:**
+
+* `--vault <VAULT>`
+
+
+
+## `hippo restore`
+
+Copy a backup over the vault path
+
+**Usage:** `hippo restore [OPTIONS] <SRC>`
+
+###### **Arguments:**
+
+* `<SRC>`
+
+###### **Options:**
+
+* `--vault <VAULT>`
+
+
+
+## `hippo check`
+
+Validate the config file
+
+**Usage:** `hippo check`
+
+
+
+## `hippo merge`
+
+Archive one person into another
+
+**Usage:** `hippo merge [OPTIONS] <FROM> <INTO>`
+
+###### **Arguments:**
+
+* `<FROM>`
+* `<INTO>`
+
+###### **Options:**
+
+* `--vault <VAULT>`
 
 
 

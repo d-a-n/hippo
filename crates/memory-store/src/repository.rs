@@ -2,8 +2,10 @@ use crate::value::*;
 use crate::Vault;
 use chrono::Utc;
 use memory_core::{
-    slugify, EpisodeInput, MemoryStatus, MemoryWrite, NodeLabel, RecallHit, RecallQuery,
-    RecallResponse, Result, SessionBrief, TimelineItem, TimelineQuery,
+    note_visible, parse_public_id, public_id, scope_key, scope_matches, scope_public_id, slugify,
+    Citation, EpisodeInput, MemoryWrite, NodeLabel, NodeRef, RecallHit, RecallQuery,
+    RecallResponse, Result, RetrievalConfig, Sensitivity, SessionBrief, TimelineItem,
+    TimelineQuery,
 };
 use relate::Value;
 use std::collections::BTreeMap;
@@ -13,6 +15,92 @@ use std::time::Instant;
 pub struct MemoryRepository;
 
 impl MemoryRepository {
+    pub fn claim_scope(vault: &Vault, scope: &str, replica: &str) -> Result<()> {
+        crate::feed::claim_scope(vault, scope, replica)
+    }
+
+    pub fn read_scope(vault: &Vault, scope: &str) -> Result<memory_core::ScopeInfo> {
+        crate::feed::read_scope(vault, scope)
+    }
+
+    pub fn update_scope(
+        vault: &Vault,
+        update: &memory_core::ScopeUpdate,
+    ) -> Result<memory_core::ScopeInfo> {
+        crate::feed::update_scope(vault, update)
+    }
+
+    pub fn changes(
+        vault: &Vault,
+        since: u64,
+        scopes: &[String],
+        limit: usize,
+    ) -> Result<Vec<memory_core::ChangeRecord>> {
+        crate::feed::changes(vault, since, scopes, limit)
+    }
+
+    pub fn export_notes(
+        vault: &Vault,
+        since: u64,
+        scopes: &[String],
+        limit: usize,
+    ) -> Result<Vec<memory_core::ExportedNote>> {
+        crate::feed::export_notes(vault, since, scopes, limit)
+    }
+
+    pub fn import_notes(
+        vault: &Vault,
+        notes: &[memory_core::ExportedNote],
+        dry_run: bool,
+    ) -> Result<memory_core::ImportReport> {
+        crate::feed::import_notes(vault, notes, dry_run)
+    }
+
+    pub fn import_ai_memory_dir(
+        vault: &Vault,
+        dir: &std::path::Path,
+        workspace: &str,
+        dry_run: bool,
+    ) -> Result<memory_core::ImportReport> {
+        crate::feed::import_ai_memory_dir(vault, dir, workspace, dry_run)
+    }
+
+    pub fn replica_cursor(vault: &Vault, source: &str) -> Result<u64> {
+        crate::feed::replica_cursor(vault, source)
+    }
+
+    pub fn set_replica_cursor(vault: &Vault, source: &str, cursor: u64) -> Result<()> {
+        crate::feed::set_replica_cursor(vault, source, cursor)
+    }
+
+    pub fn purge(vault: &Vault, id: &str) -> Result<()> {
+        crate::lifecycle::purge(vault, id)
+    }
+
+    pub fn feedback(vault: &Vault, id: &str, signal: &str) -> Result<()> {
+        crate::lifecycle::feedback(vault, id, signal)
+    }
+
+    pub fn neighbors(vault: &Vault, id: &str, depth: usize) -> Result<Vec<memory_core::Neighbor>> {
+        crate::lifecycle::neighbors(vault, id, depth)
+    }
+
+    pub fn lint(vault: &Vault, scope: &str) -> Result<Vec<String>> {
+        crate::lifecycle::lint(vault, scope)
+    }
+
+    pub fn reindex_chunks(vault: &Vault) -> Result<usize> {
+        crate::lifecycle::reindex_chunks(vault)
+    }
+
+    pub fn scope_extraction(vault: &Vault, scope: &str) -> Result<String> {
+        crate::lifecycle::scope_extraction(vault, scope)
+    }
+
+    pub fn merge_people(vault: &Vault, from: &str, into: &str) -> Result<()> {
+        crate::lifecycle::merge_people(vault, from, into)
+    }
+
     pub fn ensure_person(vault: &Vault, name: &str, display: Option<&str>) -> Result<String> {
         let slug = slugify(name);
         let mut conn = vault.connect()?;
@@ -53,348 +141,59 @@ impl MemoryRepository {
         Ok(slug)
     }
 
-    pub fn ingest_episode(vault: &Vault, ep: &EpisodeInput) -> Result<String> {
-        let started = ep.started_at.unwrap_or_else(Utc::now);
-        let date = started.format("%Y-%m-%d");
-        let key_slug = slugify(&ep.idempotency_key);
-        let name = format!("{date}-{key_slug}");
-        let mut conn = vault.connect()?;
-
-        // Idempotent: if key exists, return existing name.
-        let mut check = BTreeMap::new();
-        check.insert("key".into(), str_val(&ep.idempotency_key));
-        let existing = conn
-            .query_with_params(
-                "MATCH (e:Episode {idempotencyKey: $key}) RETURN e.name AS name LIMIT 1",
-                check,
-            )
-            .map_err(map_err)?;
-        if let Some(row) = existing.rows.first() {
-            if let Some(n) = as_string(&row[0]) {
-                return Ok(n);
-            }
-        }
-
-        if let Some(author) = &ep.author {
-            Self::ensure_person(vault, author, None)?;
-        }
-        if let Some(project) = &ep.project {
-            Self::ensure_project(vault, project)?;
-        }
-        for m in &ep.mentions {
-            Self::ensure_person(vault, m, None)?;
-        }
-        for t in &ep.topics {
-            Self::ensure_topic(vault, t)?;
-        }
-
-        let mut conn = vault.connect()?;
-        let mut params = BTreeMap::new();
-        params.insert("name".into(), str_val(&name));
-        params.insert("key".into(), str_val(&ep.idempotency_key));
-        params.insert("source".into(), str_val(ep.source.as_str()));
-        params.insert("body".into(), str_val(&ep.body));
-        params.insert("summary".into(), opt_str(ep.summary.clone()));
-        params.insert("agent".into(), opt_str(ep.agent.clone()));
-        params.insert("channel".into(), opt_str(ep.channel.clone()));
-        params.insert("threadTs".into(), opt_str(ep.thread_ts.clone()));
-        params.insert("permalink".into(), opt_str(ep.permalink.clone()));
-        params.insert("startedAt".into(), str_val(started.to_rfc3339()));
-        params.insert(
-            "endedAt".into(),
-            opt_str(ep.ended_at.map(|t| t.to_rfc3339())),
-        );
-        params.insert(
-            "author".into(),
-            opt_str(ep.author.as_ref().map(|a| slugify(a))),
-        );
-        params.insert(
-            "project".into(),
-            opt_str(ep.project.as_ref().map(|p| slugify(p))),
-        );
-        params.insert(
-            "mentions".into(),
-            list_str(&ep.mentions.iter().map(|m| slugify(m)).collect::<Vec<_>>()),
-        );
-        params.insert(
-            "topics".into(),
-            list_str(&ep.topics.iter().map(|t| slugify(t)).collect::<Vec<_>>()),
-        );
-
-        conn.query_with_params(
-            r#"
-            CREATE (e:Episode {
-              name: $name,
-              idempotencyKey: $key,
-              source: $source,
-              body: $body,
-              summary: $summary,
-              agent: $agent,
-              channel: $channel,
-              threadTs: $threadTs,
-              permalink: $permalink,
-              startedAt: $startedAt,
-              endedAt: $endedAt
-            })
-            RETURN e.name
-            "#,
-            params.clone(),
-        )
-        .map_err(map_err)?;
-
-        if ep.author.is_some() {
-            conn.query_with_params(
-                "MATCH (e:Episode {name: $name}) MATCH (a:Person {name: $author}) CREATE (e)-[:AUTHORED_BY]->(a)",
-                params.clone(),
-            )
-            .map_err(map_err)?;
-        }
-        if ep.project.is_some() {
-            conn.query_with_params(
-                "MATCH (e:Episode {name: $name}) MATCH (p:Project {name: $project}) CREATE (e)-[:IN_PROJECT]->(p)",
-                params.clone(),
-            )
-            .map_err(map_err)?;
-        }
-        for m in &ep.mentions {
-            let mut p = BTreeMap::new();
-            p.insert("name".into(), str_val(&name));
-            p.insert("m".into(), str_val(slugify(m)));
-            conn.query_with_params(
-                "MATCH (e:Episode {name: $name}) MATCH (person:Person {name: $m}) CREATE (e)-[:MENTIONS]->(person)",
-                p,
-            )
-            .map_err(map_err)?;
-        }
-        for t in &ep.topics {
-            let mut p = BTreeMap::new();
-            p.insert("name".into(), str_val(&name));
-            p.insert("t".into(), str_val(slugify(t)));
-            conn.query_with_params(
-                "MATCH (e:Episode {name: $name}) MATCH (topic:Topic {name: $t}) CREATE (e)-[:MENTIONS]->(topic)",
-                p,
-            )
-            .map_err(map_err)?;
-        }
-        Ok(name)
+    pub fn ingest_episode(
+        vault: &Vault,
+        ep: &EpisodeInput,
+    ) -> Result<memory_core::EpisodeWriteResult> {
+        crate::mutate::ingest_episode(vault, ep)
     }
 
-    pub fn write_memory(vault: &Vault, mem: &MemoryWrite) -> Result<String> {
-        if !mem.label.is_memory() || matches!(mem.label, NodeLabel::Episode) {
-            return Err(memory_core::Error::Validation(
-                "write_memory expects Decision/Architecture/Gotcha/Standard/Fact".into(),
-            ));
-        }
-        let name = slugify(&mem.name);
-        if let Some(p) = &mem.project {
-            Self::ensure_project(vault, p)?;
-        }
-        for t in &mem.topics {
-            Self::ensure_topic(vault, t)?;
-        }
-        for p in &mem.decided_by {
-            Self::ensure_person(vault, &p.name, None)?;
-        }
+    pub fn ingest_episode_with(
+        vault: &Vault,
+        ep: &EpisodeInput,
+        redaction: &memory_core::RedactionConfig,
+    ) -> Result<memory_core::EpisodeWriteResult> {
+        crate::mutate::ingest_episode_with(vault, ep, redaction)
+    }
 
-        let now = Utc::now().to_rfc3339();
-        let status = mem
-            .status
-            .unwrap_or(MemoryStatus::Active)
-            .as_str()
-            .to_string();
-        let label = mem.label.as_str();
-        let mut conn = vault.connect()?;
-        let mut params = BTreeMap::new();
-        params.insert("name".into(), str_val(&name));
-        params.insert("title".into(), opt_str(mem.title.clone()));
-        params.insert("body".into(), str_val(&mem.body));
-        params.insert("status".into(), str_val(status));
-        params.insert("slot".into(), opt_str(mem.slot.clone()));
-        params.insert(
-            "pinned".into(),
-            bool_val(mem.pinned || mem.label == NodeLabel::Standard),
-        );
-        params.insert(
-            "validFrom".into(),
-            str_val(
-                mem.valid_from
-                    .map(|t| t.to_rfc3339())
-                    .unwrap_or_else(|| now.clone()),
-            ),
-        );
-        params.insert("recordedAt".into(), str_val(now.clone()));
-        params.insert(
-            "project".into(),
-            opt_str(mem.project.as_ref().map(|p| slugify(p))),
-        );
-        params.insert(
-            "topics".into(),
-            list_str(&mem.topics.iter().map(|t| slugify(t)).collect::<Vec<_>>()),
-        );
-        params.insert("fromEpisode".into(), opt_str(mem.from_episode.clone()));
-        params.insert("supersedes".into(), opt_str(mem.supersedes.clone()));
-        params.insert(
-            "supersedeReason".into(),
-            opt_str(mem.supersede_reason.clone()),
-        );
+    pub fn write_memory(vault: &Vault, mem: &MemoryWrite) -> Result<memory_core::RecordedMemory> {
+        crate::mutate::write_memory(vault, mem)
+    }
 
-        // Section properties
-        for (k, v) in &mem.sections {
-            params.insert(format!("sec_{k}"), str_val(v));
-        }
-        for (k, v) in &mem.properties {
-            params.insert(format!("prop_{k}"), json_to_value(v));
-        }
+    pub fn write_memory_with(
+        vault: &Vault,
+        mem: &MemoryWrite,
+        redaction: &memory_core::RedactionConfig,
+    ) -> Result<memory_core::RecordedMemory> {
+        crate::mutate::write_memory_with(vault, mem, redaction)
+    }
 
-        let grounds = mem.sections.get("grounds").cloned().unwrap_or_default();
-        let alternatives = mem
-            .sections
-            .get("alternatives")
-            .cloned()
-            .unwrap_or_default();
-        let symptom = mem.sections.get("symptom").cloned().unwrap_or_default();
-        let root_cause = mem.sections.get("root_cause").cloned().unwrap_or_default();
-        let fix = mem.sections.get("fix").cloned().unwrap_or_default();
-        let components = mem.sections.get("components").cloned().unwrap_or_default();
-        let data_flow = mem.sections.get("data_flow").cloned().unwrap_or_default();
-        let rationale = mem.sections.get("rationale").cloned().unwrap_or_default();
-        let examples = mem.sections.get("examples").cloned().unwrap_or_default();
-        params.insert("grounds".into(), str_val(grounds));
-        params.insert("alternatives".into(), str_val(alternatives));
-        params.insert("symptom".into(), str_val(symptom));
-        params.insert("root_cause".into(), str_val(root_cause));
-        params.insert("fix".into(), str_val(fix));
-        params.insert("components".into(), str_val(components));
-        params.insert("data_flow".into(), str_val(data_flow));
-        params.insert("rationale".into(), str_val(rationale));
-        params.insert("examples".into(), str_val(examples));
-        params.insert(
-            "decidedAt".into(),
-            str_val(
-                mem.properties
-                    .get("decidedAt")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(&now)
-                    .to_string(),
-            ),
-        );
-        params.insert(
-            "text".into(),
-            str_val(
-                mem.properties
-                    .get("text")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(&mem.body)
-                    .to_string(),
-            ),
-        );
+    pub fn apply_inherited_trust(
+        vault: &Vault,
+        mem: &mut MemoryWrite,
+        allow_lower: bool,
+    ) -> Result<()> {
+        crate::mutate::apply_inherited_trust(vault, mem, allow_lower)
+    }
 
-        let decided_by: Vec<String> = mem.decided_by.iter().map(|p| slugify(&p.name)).collect();
-        params.insert("decidedBy".into(), list_str(&decided_by));
-
-        let dims = vault.embed_dims();
-        if let Some(emb) = &mem.embedding {
-            let list = Value::List(Arc::new(
-                emb.iter().map(|f| Value::Float(*f as f64)).collect(),
-            ));
-            params.insert("embedding".into(), list);
-            params.insert("dims".into(), int_val(dims as i64));
-        }
-
-        let embed_set = if mem.embedding.is_some() {
-            format!(", n.embedding = vector($embedding, {dims}, FLOAT32)")
-        } else {
-            String::new()
-        };
-
-        // Upsert the node first (no UNWIND — empty lists would drop the row).
-        let q = format!(
-            r#"
-            MERGE (n:{label} {{name: $name}})
-            SET n.title = $title,
-                n.body = $body,
-                n.status = $status,
-                n.slot = $slot,
-                n.pinned = $pinned,
-                n.validFrom = $validFrom,
-                n.recordedAt = $recordedAt,
-                n.grounds = $grounds,
-                n.alternatives = $alternatives,
-                n.symptom = $symptom,
-                n.root_cause = $root_cause,
-                n.fix = $fix,
-                n.components = $components,
-                n.data_flow = $data_flow,
-                n.rationale = $rationale,
-                n.examples = $examples,
-                n.decidedAt = $decidedAt,
-                n.text = $text
-                {embed_set}
-            RETURN n.name
-            "#
-        );
-        conn.query_with_params(&q, params.clone())
-            .map_err(map_err)?;
-
-        // Link project
-        if mem.project.is_some() {
-            let link = format!(
-                "MATCH (n:{label} {{name: $name}}) MATCH (p:Project {{name: $project}}) MERGE (n)-[:IN_PROJECT]->(p)"
-            );
-            conn.query_with_params(&link, params.clone())
-                .map_err(map_err)?;
-        }
-        // Topics
-        for t in &mem.topics {
-            let mut p = BTreeMap::new();
-            p.insert("name".into(), str_val(&name));
-            p.insert("t".into(), str_val(slugify(t)));
-            let link = format!(
-                "MATCH (n:{label} {{name: $name}}) MATCH (topic:Topic {{name: $t}}) MERGE (n)-[:ABOUT]->(topic)"
-            );
-            conn.query_with_params(&link, p).map_err(map_err)?;
-        }
-        // Deciders
-        for d in &mem.decided_by {
-            let mut p = BTreeMap::new();
-            p.insert("name".into(), str_val(&name));
-            p.insert("d".into(), str_val(slugify(&d.name)));
-            let link = format!(
-                "MATCH (n:{label} {{name: $name}}) MATCH (person:Person {{name: $d}}) MERGE (n)-[:DECIDED_BY]->(person)"
-            );
-            conn.query_with_params(&link, p).map_err(map_err)?;
-        }
-        // Episode provenance
-        if mem.from_episode.is_some() {
-            let link = format!(
-                "MATCH (n:{label} {{name: $name}}) MATCH (ep:Episode {{name: $fromEpisode}}) MERGE (n)-[:FROM_EPISODE]->(ep)"
-            );
-            conn.query_with_params(&link, params.clone())
-                .map_err(map_err)?;
-        }
-        // Supersession
-        if mem.supersedes.is_some() {
-            let link = format!(
-                r#"
-                MATCH (n:{label} {{name: $name}})
-                MATCH (old:{label} {{name: $supersedes}})
-                SET old.closedAt = $recordedAt, old.validTo = $validFrom, old.status = 'superseded'
-                MERGE (n)-[r:SUPERSEDES]->(old)
-                SET r.reason = coalesce($supersedeReason, '')
-                "#
-            );
-            conn.query_with_params(&link, params).map_err(map_err)?;
-        }
-        Ok(name)
+    pub fn note_trust(vault: &Vault, reference: &str) -> Result<Option<crate::mutate::NoteTrust>> {
+        crate::mutate::note_trust(vault, reference)
     }
 
     pub fn recall(
         vault: &Vault,
         q: &RecallQuery,
         query_embedding: Option<Vec<f32>>,
+        retrieval: &RetrievalConfig,
     ) -> Result<RecallResponse> {
         let t0 = Instant::now();
         let k = q.k.clamp(1, 50);
+        let fetch_k = if q.as_of.is_some() || q.as_of_recorded.is_some() {
+            k.saturating_mul(8).clamp(k, 200)
+        } else {
+            k
+        };
+        let predicate = temporal_predicate(q);
         let labels = if q.labels.is_empty() {
             vec![
                 NodeLabel::Decision,
@@ -418,28 +217,27 @@ impl MemoryRepository {
                 NodeLabel::Standard => "standard_text",
                 NodeLabel::Fact => "fact_text",
                 NodeLabel::Episode => "episode_text",
+                NodeLabel::Concept => "concept_text",
                 _ => continue,
-            };
-            let closed_filter = if q.include_superseded || q.as_of.is_some() {
-                ""
-            } else {
-                "AND n.closedAt IS NULL"
             };
             let cypher = format!(
                 r#"
                 MATCH (n:{label})
                 SEARCH n IN (FULLTEXT INDEX {index} FOR $q LIMIT $k) SCORE AS score
-                WHERE true {closed_filter}
+                WHERE {predicate}
                 OPTIONAL MATCH (n)-[:IN_PROJECT]->(p:Project)
-                OPTIONAL MATCH (n)-[:FROM_EPISODE]->(ep:Episode)
+                OPTIONAL MATCH (n)-[prov:FROM_EPISODE]->(ep:Episode)
                 OPTIONAL MATCH (n)-[:DECIDED_BY]->(who:Person)
                 WITH n, p, score,
                      collect(DISTINCT who.displayName) AS decidedBy,
                      collect(DISTINCT ep.name)[0] AS episode,
+                     collect(DISTINCT ep.slug)[0] AS episodeSlug,
+                     collect(DISTINCT ep.scope)[0] AS episodeScope,
+                     head(collect(prov.segmentKeys)) AS segmentKeys,
                      collect(DISTINCT ep.permalink)[0] AS permalink
-                RETURN '{label}' AS label, n.name AS name, n.title AS title, n.body AS body,
+                RETURN '{label}' AS label, coalesce(n.slug, n.name) AS name, n.scope AS scope, n.revision AS revision, n.tags AS tags, n.source AS source, n.sensitivity AS sensitivity, n.audience AS audience, n.title AS title, n.body AS body,
                        score, n.status AS status, n.decidedAt AS decidedAt, n.grounds AS grounds,
-                       decidedBy, p.name AS project, episode, permalink,
+                       decidedBy, p.name AS project, episode, episodeSlug, episodeScope, segmentKeys, permalink,
                        n.closedAt IS NOT NULL AS superseded, n.pinned AS pinned
                 ORDER BY score DESC
                 LIMIT $k
@@ -447,7 +245,8 @@ impl MemoryRepository {
             );
             let mut params = BTreeMap::new();
             params.insert("q".into(), str_val(&q.query));
-            params.insert("k".into(), int_val(k as i64));
+            params.insert("k".into(), int_val(fetch_k as i64));
+            bind_temporal(&mut params, q);
             let mut conn = vault.connect()?;
             match conn.query_with_params(&cypher, params) {
                 Ok(res) => {
@@ -473,31 +272,29 @@ impl MemoryRepository {
                     NodeLabel::Standard => "standard_embedding",
                     NodeLabel::Fact => "fact_embedding",
                     NodeLabel::Episode => "episode_embedding",
+                    NodeLabel::Concept => "concept_embedding",
                     _ => continue,
                 };
-                let where_closed = if q.include_superseded {
-                    ""
-                } else {
-                    "WHERE n.closedAt IS NULL"
-                };
-                let _ = where_closed;
                 let _ = dims;
                 let mut conn = vault.connect()?;
                 let cypher_alt = format!(
                     r#"
                     MATCH (n:{label})
                     SEARCH n IN (VECTOR INDEX {index} FOR $v LIMIT $k) SCORE AS score
-                    WHERE ($include OR n.closedAt IS NULL)
+                    WHERE {predicate}
                     OPTIONAL MATCH (n)-[:IN_PROJECT]->(p:Project)
-                    OPTIONAL MATCH (n)-[:FROM_EPISODE]->(ep:Episode)
+                    OPTIONAL MATCH (n)-[prov:FROM_EPISODE]->(ep:Episode)
                     OPTIONAL MATCH (n)-[:DECIDED_BY]->(who:Person)
                     WITH n, p, score,
                          collect(DISTINCT who.displayName) AS decidedBy,
                          collect(DISTINCT ep.name)[0] AS episode,
+                         collect(DISTINCT ep.slug)[0] AS episodeSlug,
+                         collect(DISTINCT ep.scope)[0] AS episodeScope,
+                         head(collect(prov.segmentKeys)) AS segmentKeys,
                          collect(DISTINCT ep.permalink)[0] AS permalink
-                    RETURN '{label}' AS label, n.name AS name, n.title AS title, n.body AS body,
+                    RETURN '{label}' AS label, coalesce(n.slug, n.name) AS name, n.scope AS scope, n.revision AS revision, n.tags AS tags, n.source AS source, n.sensitivity AS sensitivity, n.audience AS audience, n.title AS title, n.body AS body,
                            score, n.status AS status, n.decidedAt AS decidedAt, n.grounds AS grounds,
-                           decidedBy, p.name AS project, episode, permalink,
+                           decidedBy, p.name AS project, episode, episodeSlug, episodeScope, segmentKeys, permalink,
                            n.closedAt IS NOT NULL AS superseded, n.pinned AS pinned
                     ORDER BY score DESC
                     LIMIT $k
@@ -505,8 +302,8 @@ impl MemoryRepository {
                 );
                 let mut params2 = BTreeMap::new();
                 params2.insert("v".into(), list.clone());
-                params2.insert("k".into(), int_val(k as i64));
-                params2.insert("include".into(), bool_val(q.include_superseded));
+                params2.insert("k".into(), int_val(fetch_k as i64));
+                bind_temporal(&mut params2, q);
                 match conn.query_with_params(&cypher_alt, params2) {
                     Ok(res) => {
                         for row in res.rows {
@@ -520,49 +317,23 @@ impl MemoryRepository {
             }
         }
 
-        // Project filter
-        if let Some(project) = &q.project {
-            let p = slugify(project);
-            hits.retain(|h| h.project.as_deref() == Some(p.as_str()) || h.project.is_none());
-        }
+        let project = q.project.as_ref().map(|p| slugify(p));
+        let (fulltext, vector) = hits
+            .into_iter()
+            .partition::<Vec<_>, _>(|h| h.score_details.contains_key("fulltext"));
+        let fulltext = filter_query(fulltext, q, project.as_deref());
+        let vector = filter_query(vector, q, project.as_deref());
+        let fused = fuse_streams(fulltext, vector, retrieval, k);
 
-        // Fuse by name+label with simple RRF-ish accumulation
-        let mut fused: BTreeMap<(String, String), RecallHit> = BTreeMap::new();
-        for (rank, hit) in hits.into_iter().enumerate() {
-            let key = (hit.label.clone(), hit.name.clone());
-            let contrib = 1.0 / (60.0 + (rank as f64) + 1.0);
-            fused
-                .entry(key)
-                .and_modify(|h| {
-                    h.score += contrib;
-                    for (k, v) in &hit.score_details {
-                        *h.score_details.entry(k.clone()).or_insert(0.0) += *v;
-                    }
-                })
-                .or_insert_with(|| {
-                    let mut h = hit;
-                    h.score = contrib;
-                    h
-                });
-        }
-        let mut fused: Vec<_> = fused.into_values().collect();
-        // Authority boost for pinned / Standard / Decision
-        for h in &mut fused {
-            if h.label == "Standard" || matches!(h.status.as_deref(), Some("active")) {
-                h.score *= 1.15;
-            }
-        }
-        fused.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        fused.truncate(k);
-
+        let mut fused = fused;
+        boost_named_people(&mut fused, &q.query);
         Ok(RecallResponse {
             hits: fused,
             answer: None,
+            reason: None,
+            citations: vec![],
             elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            trust: "untrusted".into(),
         })
     }
 
@@ -585,7 +356,7 @@ impl MemoryRepository {
                   AND coalesce(n.startedAt, n.decidedAt, n.recordedAt) >= $since
                   AND coalesce(n.startedAt, n.decidedAt, n.recordedAt) <= $until
                 OPTIONAL MATCH (n)-[:IN_PROJECT]->(p:Project)
-                RETURN head(labels(n)) AS label, n.name AS name, n.title AS title,
+                RETURN head(labels(n)) AS label, coalesce(n.slug, n.name) AS name, n.scope AS scope, n.sensitivity AS sensitivity, n.audience AS audience, n.title AS title,
                        coalesce(n.startedAt, n.decidedAt, n.recordedAt) AS at,
                        p.name AS project, coalesce(n.summary, n.body) AS summary
                 ORDER BY at DESC
@@ -615,6 +386,14 @@ impl MemoryRepository {
                 at,
                 project,
                 summary: as_string(m.get("summary").unwrap_or(&Value::Null)),
+                scope: as_string(m.get("scope").unwrap_or(&Value::Null)),
+                sensitivity: as_string(m.get("sensitivity").unwrap_or(&Value::Null))
+                    .as_deref()
+                    .and_then(Sensitivity::parse),
+                audience: match m.get("audience") {
+                    Some(Value::List(list)) => list.iter().filter_map(as_string).collect(),
+                    _ => Vec::new(),
+                },
             });
         }
         Ok(items)
@@ -635,7 +414,7 @@ impl MemoryRepository {
                 WITH a, p,
                      collect(DISTINCT dep.name) AS dependsOn,
                      collect(DISTINCT d.name) AS governedBy
-                RETURN 'Architecture' AS label, a.name AS name, a.title AS title, a.body AS body,
+                RETURN 'Architecture' AS label, coalesce(a.slug, a.name) AS name, a.scope AS scope, a.revision AS revision, a.tags AS tags, null AS source, a.sensitivity AS sensitivity, a.audience AS audience, a.title AS title, a.body AS body,
                        1.0 AS score, a.status AS status, null AS decidedAt, null AS grounds,
                        [] AS decidedBy, p.name AS project, null AS episode, null AS permalink,
                        false AS superseded, a.pinned AS pinned, dependsOn, governedBy
@@ -669,15 +448,18 @@ impl MemoryRepository {
             WHERE n.closedAt IS NULL
             OPTIONAL MATCH (n)-[:IN_PROJECT]->(p:Project)
             OPTIONAL MATCH (n)-[:DECIDED_BY]->(who:Person)
-            OPTIONAL MATCH (n)-[:FROM_EPISODE]->(ep:Episode)
+            OPTIONAL MATCH (n)-[prov:FROM_EPISODE]->(ep:Episode)
             WITH n, p,
                  collect(DISTINCT who.displayName) AS decidedBy,
                  collect(DISTINCT ep.name)[0] AS episode,
+                 collect(DISTINCT ep.slug)[0] AS episodeSlug,
+                 collect(DISTINCT ep.scope)[0] AS episodeScope,
+                 head(collect(prov.segmentKeys)) AS segmentKeys,
                  collect(DISTINCT ep.permalink)[0] AS permalink,
                  coalesce(n.decidedAt, n.recordedAt) AS sortAt
-            RETURN '{l}' AS label, n.name AS name, n.title AS title, n.body AS body,
+            RETURN '{l}' AS label, coalesce(n.slug, n.name) AS name, n.scope AS scope, n.revision AS revision, n.tags AS tags, n.source AS source, n.sensitivity AS sensitivity, n.audience AS audience, n.title AS title, n.body AS body,
                    1.0 AS score, n.status AS status, n.decidedAt AS decidedAt, n.grounds AS grounds,
-                   decidedBy, p.name AS project, episode, permalink,
+                   decidedBy, p.name AS project, episode, episodeSlug, episodeScope, segmentKeys, permalink,
                    false AS superseded, n.pinned AS pinned, sortAt
             ORDER BY sortAt DESC
             LIMIT $limit
@@ -758,7 +540,7 @@ impl MemoryRepository {
             )),
         );
         let q = format!(
-            "MATCH (n:{} {{name: $name}}) SET n.embedding = vector($embedding, {dims}, FLOAT32)",
+            "MATCH (n:{} {{name: $name}}) SET n.embedding = vector($embedding, {dims}, FLOAT32), n.indexed = true",
             label.as_str()
         );
         conn.query_with_params(&q, params).map_err(map_err)?;
@@ -818,25 +600,67 @@ impl MemoryRepository {
     }
 
     pub fn get_node(vault: &Vault, label: &str, name: &str) -> Result<serde_json::Value> {
+        Self::read_node(vault, None, Some(label), Some(name), None, None)
+    }
+
+    pub fn read_node(
+        vault: &Vault,
+        id: Option<&str>,
+        label: Option<&str>,
+        name: Option<&str>,
+        scope: Option<&str>,
+        revision: Option<u32>,
+    ) -> Result<serde_json::Value> {
+        if let Some(id) = id.or_else(|| name.filter(|name| name.starts_with("hippo://"))) {
+            return read_public_id(vault, id);
+        }
+        let name =
+            name.ok_or_else(|| memory_core::Error::Validation("name or id is required".into()))?;
         let mut conn = vault.connect()?;
         let mut params = BTreeMap::new();
         params.insert("name".into(), str_val(name));
-        let q = format!(
-            "MATCH (n:{label} {{name: $name}}) \
-             RETURN '{label}' AS label, n.name AS name, n.title AS title, n.body AS body, \
-                    n.status AS status, n.grounds AS grounds, n.recordedAt AS recordedAt"
+        params.insert("label".into(), str_val(label.unwrap_or("")));
+        params.insert("scope".into(), str_val(scope.unwrap_or("")));
+        params.insert(
+            "rev".into(),
+            revision.map(|n| int_val(n as i64)).unwrap_or(int_val(-1)),
         );
-        let res = conn.query_with_params(&q, params).map_err(map_err)?;
-        let row = res
-            .rows
-            .first()
-            .ok_or_else(|| memory_core::Error::NotFound(format!("{label}/{name}")))?;
-        let m = row_map(&res.header.columns, row);
-        let mut obj = serde_json::Map::new();
-        for (k, v) in m {
-            obj.insert(k, value_to_json(&v));
-        }
-        Ok(serde_json::Value::Object(obj))
+        let res = conn
+            .query_with_params(
+                "MATCH (n) \
+                 WHERE ($label = '' OR head(labels(n)) = $label) \
+                   AND (n.name = $name OR n.slug = $name OR n.externalId = $name OR n.externalKey = $name) \
+                   AND ($scope = '' OR n.scope = $scope) \
+                   AND (($rev < 0 AND (n.name = $name OR n.closedAt IS NULL)) OR n.revision = $rev) \
+                 RETURN head(labels(n)) AS label, n.name AS storageName, coalesce(n.slug, n.name) AS name, \
+                        n.scope AS scope, n.revision AS revision, n.title AS title, n.body AS body, \
+                        n.status AS status, n.tags AS tags, n.source AS source, n.grounds AS grounds, \
+                        n.recordedAt AS recordedAt \
+                 LIMIT 5",
+                params,
+            )
+            .map_err(map_err)?;
+        node_json(&res.header.columns, &res.rows)
+    }
+
+    pub fn read_episode(
+        vault: &Vault,
+        id: Option<&str>,
+        scope: Option<&str>,
+        external_id: Option<&str>,
+    ) -> Result<memory_core::EpisodeRecord> {
+        crate::mutate::read_episode(vault, id, scope, external_id)
+    }
+
+    pub fn link_nodes(
+        vault: &Vault,
+        from: &str,
+        to: &str,
+        rel: &str,
+        segment_keys: &[String],
+        url: Option<&str>,
+    ) -> Result<()> {
+        crate::mutate::link_nodes(vault, from, to, rel, segment_keys, url)
     }
 
     pub fn read_cypher(
@@ -877,9 +701,37 @@ fn hit_from_row(columns: &[String], row: &[Value], stream: &str) -> RecallHit {
         stream.into(),
         as_f64(m.get("score").unwrap_or(&Value::Null)).unwrap_or(0.0),
     );
+    let label = as_string(m.get("label").unwrap_or(&Value::Null)).unwrap_or_default();
+    let name = as_string(m.get("name").unwrap_or(&Value::Null)).unwrap_or_default();
+    let scope = as_string(m.get("scope").unwrap_or(&Value::Null));
+    let revision = as_i64(m.get("revision").unwrap_or(&Value::Null)).map(|n| n as u32);
+    let tags = match m.get("tags") {
+        Some(Value::List(list)) => list.iter().filter_map(as_string).collect(),
+        _ => Vec::new(),
+    };
+    let segment_keys = match m.get("segmentKeys") {
+        Some(Value::List(list)) => list.iter().filter_map(as_string).collect(),
+        _ => Vec::new(),
+    };
+    let episode_slug = as_string(m.get("episodeSlug").unwrap_or(&Value::Null));
+    let episode_scope = as_string(m.get("episodeScope").unwrap_or(&Value::Null));
+    let episode = as_string(m.get("episode").unwrap_or(&Value::Null));
+    let permalink = as_string(m.get("permalink").unwrap_or(&Value::Null));
+    let citations = match (&episode_scope, &episode_slug) {
+        (Some(scope), Some(slug)) => vec![Citation {
+            episode: public_id(scope, "episode", slug, None),
+            segment_keys,
+            url: permalink.clone(),
+        }],
+        _ => Vec::new(),
+    };
+    let id = match &scope {
+        Some(scope) if !name.is_empty() => public_id(scope, &label, &name, None),
+        _ => String::new(),
+    };
     RecallHit {
-        label: as_string(m.get("label").unwrap_or(&Value::Null)).unwrap_or_default(),
-        name: as_string(m.get("name").unwrap_or(&Value::Null)).unwrap_or_default(),
+        label,
+        name,
         title: as_string(m.get("title").unwrap_or(&Value::Null)),
         body: as_string(m.get("body").unwrap_or(&Value::Null)),
         score: as_f64(m.get("score").unwrap_or(&Value::Null)).unwrap_or(0.0),
@@ -890,30 +742,291 @@ fn hit_from_row(columns: &[String], row: &[Value], stream: &str) -> RecallHit {
         grounds: as_string(m.get("grounds").unwrap_or(&Value::Null)),
         decided_by,
         project: as_string(m.get("project").unwrap_or(&Value::Null)),
-        episode: as_string(m.get("episode").unwrap_or(&Value::Null)),
-        permalink: as_string(m.get("permalink").unwrap_or(&Value::Null)),
+        episode,
+        permalink,
         superseded: as_bool(m.get("superseded").unwrap_or(&Value::Bool(false))).unwrap_or(false),
+        pinned: as_bool(m.get("pinned").unwrap_or(&Value::Bool(false))).unwrap_or(false),
+        id,
+        scope,
+        revision,
+        source: as_string(m.get("source").unwrap_or(&Value::Null)),
+        tags,
+        citations,
         score_details: details,
+        sensitivity: as_string(m.get("sensitivity").unwrap_or(&Value::Null))
+            .as_deref()
+            .and_then(Sensitivity::parse),
+        audience: match m.get("audience") {
+            Some(Value::List(list)) => list.iter().filter_map(as_string).collect(),
+            _ => Vec::new(),
+        },
     }
 }
 
-fn json_to_value(v: &serde_json::Value) -> Value {
-    match v {
-        serde_json::Value::Null => Value::Null,
-        serde_json::Value::Bool(b) => Value::Bool(*b),
-        serde_json::Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                Value::Int(i)
-            } else if let Some(f) = n.as_f64() {
-                Value::Float(f)
-            } else {
-                Value::Null
+fn boost_named_people(hits: &mut [RecallHit], query: &str) {
+    let query = query.to_lowercase();
+    for hit in hits.iter_mut() {
+        let mentioned = hit.decided_by.iter().any(|name| {
+            let name = name.to_lowercase();
+            name.len() >= 3 && query.contains(&name)
+        });
+        if mentioned {
+            hit.score *= 1.1;
+            hit.score_details.insert("entity".into(), 1.1);
+        }
+    }
+    hits.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+}
+
+fn filter_query(hits: Vec<RecallHit>, q: &RecallQuery, project: Option<&str>) -> Vec<RecallHit> {
+    let mut hits = filter_project(hits, project);
+    if !q.scopes.is_empty() {
+        hits.retain(|h| {
+            let Some(scope) = h.scope.as_deref() else {
+                return false;
+            };
+            q.scopes.iter().any(|pattern| scope_matches(pattern, scope))
+        });
+    }
+    if !q.sources.is_empty() {
+        hits.retain(|h| {
+            h.source
+                .as_deref()
+                .is_some_and(|source| q.sources.iter().any(|want| want == source))
+        });
+    }
+    if !q.tags.is_empty() {
+        let want: Vec<String> = q.tags.iter().map(|tag| slugify(tag)).collect();
+        hits.retain(|h| want.iter().all(|tag| h.tags.iter().any(|have| have == tag)));
+    }
+    if q.max_sensitivity.is_some() || !q.for_audience.is_empty() {
+        hits.retain(|h| {
+            note_visible(
+                h.sensitivity,
+                &h.audience,
+                q.max_sensitivity,
+                &q.for_audience,
+            )
+        });
+    }
+    hits
+}
+
+fn temporal_predicate(q: &RecallQuery) -> String {
+    let mut parts = Vec::new();
+    if q.as_of.is_some() {
+        parts.push(
+            "(coalesce(n.validFrom, n.startedAt, n.decidedAt, '0001-01-01T00:00:00+00:00') <= $asOf AND (n.validTo IS NULL OR n.validTo > $asOf))"
+                .to_string(),
+        );
+    }
+    if q.as_of_recorded.is_some() {
+        parts.push(
+            "(coalesce(n.recordedAt, n.decidedAt, n.startedAt, '0001-01-01T00:00:00+00:00') <= $asOfRecorded AND (n.closedAt IS NULL OR n.closedAt > $asOfRecorded))"
+                .to_string(),
+        );
+    }
+    if parts.is_empty() && !q.include_superseded {
+        parts.push("n.closedAt IS NULL".to_string());
+        parts.push("(n.status IS NULL OR n.status <> 'archived')".to_string());
+        let now = Utc::now().to_rfc3339();
+        parts.push(format!("(n.expiresAt IS NULL OR n.expiresAt > '{now}')"));
+    }
+    if q.since.is_some() {
+        parts.push(
+            "coalesce(n.validFrom, n.decidedAt, n.recordedAt, n.startedAt, '0001-01-01T00:00:00+00:00') >= $since"
+                .to_string(),
+        );
+    }
+    if q.until.is_some() {
+        parts.push(
+            "coalesce(n.validFrom, n.decidedAt, n.recordedAt, n.startedAt, '0001-01-01T00:00:00+00:00') <= $until"
+                .to_string(),
+        );
+    }
+    if parts.is_empty() {
+        "true".to_string()
+    } else {
+        parts.join(" AND ")
+    }
+}
+
+fn bind_temporal(params: &mut BTreeMap<String, Value>, q: &RecallQuery) {
+    if let Some(t) = q.as_of {
+        params.insert("asOf".into(), str_val(t.to_rfc3339()));
+    }
+    if let Some(t) = q.as_of_recorded {
+        params.insert("asOfRecorded".into(), str_val(t.to_rfc3339()));
+    }
+    if let Some(t) = q.since {
+        params.insert("since".into(), str_val(t.to_rfc3339()));
+    }
+    if let Some(t) = q.until {
+        params.insert("until".into(), str_val(t.to_rfc3339()));
+    }
+}
+
+fn filter_project(mut hits: Vec<RecallHit>, project: Option<&str>) -> Vec<RecallHit> {
+    if let Some(project) = project {
+        hits.retain(|h| h.project.as_deref() == Some(project));
+    }
+    hits
+}
+
+/// Weighted reciprocal-rank fusion. Each channel is ranked by its own score
+/// (full-text across labels by BM25, vector by cosine) before the ranks are combined.
+fn fuse_streams(
+    fulltext: Vec<RecallHit>,
+    vector: Vec<RecallHit>,
+    retrieval: &RetrievalConfig,
+    k: usize,
+) -> Vec<RecallHit> {
+    let fulltext = ranked(fulltext);
+    let vector = ranked(vector);
+    let mut fused: BTreeMap<(String, String), RecallHit> = BTreeMap::new();
+
+    for (idx, mut hit) in fulltext.into_iter().enumerate() {
+        let rank = idx + 1;
+        hit.score_details.insert("fts_rank".into(), rank as f64);
+        hit.score = retrieval.fulltext_weight / (retrieval.rrf_constant + rank as f64);
+        fused.insert((hit.label.clone(), hit.name.clone()), hit);
+    }
+    for (idx, hit) in vector.into_iter().enumerate() {
+        let rank = idx + 1;
+        let contrib = retrieval.vector_weight / (retrieval.rrf_constant + rank as f64);
+        let key = (hit.label.clone(), hit.name.clone());
+        if let Some(existing) = fused.get_mut(&key) {
+            existing.score += contrib;
+            existing
+                .score_details
+                .insert("vector_rank".into(), rank as f64);
+            if let Some(score) = hit.score_details.get("vector").copied() {
+                existing.score_details.insert("vector".into(), score);
+            }
+        } else {
+            let mut hit = hit;
+            hit.score_details.insert("vector_rank".into(), rank as f64);
+            hit.score = contrib;
+            fused.insert(key, hit);
+        }
+    }
+
+    let labels: Vec<String> = retrieval
+        .authority_labels
+        .iter()
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+    let mut out: Vec<_> = fused.into_values().collect();
+    for hit in &mut out {
+        let authoritative = hit.pinned
+            || labels
+                .iter()
+                .any(|label| label == &hit.label.to_ascii_lowercase());
+        let factor = if authoritative {
+            retrieval.authority_boost
+        } else {
+            1.0
+        };
+        hit.score *= factor;
+        hit.score_details.insert("authority".into(), factor);
+    }
+    out.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.label.cmp(&b.label))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    out.truncate(k);
+    out
+}
+
+fn ranked(hits: Vec<RecallHit>) -> Vec<RecallHit> {
+    let mut best: BTreeMap<(String, String), RecallHit> = BTreeMap::new();
+    for hit in hits {
+        let key = (hit.label.clone(), hit.name.clone());
+        match best.get(&key) {
+            Some(prev) if prev.score >= hit.score => {}
+            _ => {
+                best.insert(key, hit);
             }
         }
-        serde_json::Value::String(s) => str_val(s.clone()),
-        serde_json::Value::Array(a) => Value::List(Arc::new(a.iter().map(json_to_value).collect())),
-        serde_json::Value::Object(_) => str_val(v.to_string()),
     }
+    let mut hits: Vec<_> = best.into_values().collect();
+    hits.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.label.cmp(&b.label))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    hits
+}
+
+fn read_public_id(vault: &Vault, id: &str) -> Result<serde_json::Value> {
+    match parse_public_id(id)? {
+        NodeRef::Scope(path) => MemoryRepository::read_node(
+            vault,
+            None,
+            Some("Scope"),
+            Some(&scope_key(&path)),
+            None,
+            None,
+        ),
+        NodeRef::Node(parsed) => {
+            let mut chars = parsed.label.chars();
+            let label = match chars.next() {
+                Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+                None => String::new(),
+            };
+            MemoryRepository::read_node(
+                vault,
+                None,
+                Some(&label),
+                Some(&parsed.slug),
+                Some(&parsed.scope),
+                parsed.revision,
+            )
+        }
+    }
+}
+
+fn node_json(columns: &[String], rows: &[Vec<Value>]) -> Result<serde_json::Value> {
+    if rows.len() > 1 {
+        return Err(memory_core::Error::Conflict(
+            "multiple notes match; pass a scope or a public id".into(),
+        ));
+    }
+    let row = rows
+        .first()
+        .ok_or_else(|| memory_core::Error::NotFound("node".into()))?;
+    let m = row_map(columns, row);
+    let mut obj = serde_json::Map::new();
+    for (k, v) in &m {
+        obj.insert(k.clone(), value_to_json(v));
+    }
+    let label = as_string(m.get("label").unwrap_or(&Value::Null)).unwrap_or_default();
+    let name = as_string(m.get("name").unwrap_or(&Value::Null)).unwrap_or_default();
+    let scope = as_string(m.get("scope").unwrap_or(&Value::Null));
+    let id = if label == "Scope" {
+        scope_public_id(&name)
+    } else if let Some(scope) = scope.as_deref() {
+        public_id(scope, &label, &name, None)
+    } else {
+        String::new()
+    };
+    if !id.is_empty() {
+        obj.insert("id".into(), serde_json::Value::String(id));
+    }
+    obj.insert(
+        "trust".into(),
+        serde_json::Value::String("untrusted".into()),
+    );
+    Ok(serde_json::Value::Object(obj))
 }
 
 fn value_to_json(v: &Value) -> serde_json::Value {
@@ -925,5 +1038,105 @@ fn value_to_json(v: &Value) -> serde_json::Value {
         Value::String(s) => serde_json::Value::String(s.to_string()),
         Value::List(list) => serde_json::Value::Array(list.iter().map(value_to_json).collect()),
         other => serde_json::Value::String(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod fuse_tests {
+    use super::*;
+
+    fn hit(label: &str, name: &str, score: f64, stream: &str, pinned: bool) -> RecallHit {
+        let mut score_details = BTreeMap::new();
+        score_details.insert(stream.into(), score);
+        RecallHit {
+            label: label.into(),
+            name: name.into(),
+            title: None,
+            body: None,
+            score,
+            status: Some("active".into()),
+            decided_at: None,
+            grounds: None,
+            decided_by: vec![],
+            project: None,
+            episode: None,
+            permalink: None,
+            superseded: false,
+            pinned,
+            id: String::new(),
+            scope: None,
+            revision: None,
+            source: None,
+            tags: vec![],
+            citations: vec![],
+            sensitivity: None,
+            audience: vec![],
+            score_details,
+        }
+    }
+
+    #[test]
+    fn fulltext_order_follows_score_across_labels() {
+        let retrieval = RetrievalConfig::default();
+        let fused = fuse_streams(
+            vec![
+                hit("Decision", "weak", 0.2, "fulltext", false),
+                hit("Fact", "strong", 9.0, "fulltext", false),
+            ],
+            vec![],
+            &retrieval,
+            5,
+        );
+        assert_eq!(fused[0].name, "strong");
+        assert_eq!(fused[0].score_details["fts_rank"], 1.0);
+        assert_eq!(fused[1].score_details["authority"], 1.0);
+    }
+
+    #[test]
+    fn vector_channel_is_not_ranked_after_every_fulltext_hit() {
+        let retrieval = RetrievalConfig::default();
+        let fused = fuse_streams(
+            vec![hit("Decision", "lexical", 3.0, "fulltext", false)],
+            vec![hit("Fact", "semantic", 0.9, "vector", false)],
+            &retrieval,
+            5,
+        );
+        assert_eq!(fused[0].name, "semantic");
+        assert!(fused[0].score > fused[1].score);
+    }
+
+    #[test]
+    fn pinned_and_standard_boost_active_status_does_not() {
+        let retrieval = RetrievalConfig::default();
+        let fused = fuse_streams(
+            vec![
+                hit("Decision", "plain", 1.0, "fulltext", false),
+                hit("Decision", "pinned-one", 1.0, "fulltext", true),
+                hit("Standard", "always", 1.0, "fulltext", false),
+            ],
+            vec![],
+            &retrieval,
+            5,
+        );
+        assert_eq!(
+            fused[0].score_details["authority"],
+            retrieval.authority_boost
+        );
+        assert!(fused
+            .iter()
+            .any(|h| h.name == "plain" && h.score_details["authority"] == 1.0));
+        let plain = fused.iter().find(|h| h.name == "plain").unwrap().score;
+        let pinned = fused.iter().find(|h| h.name == "pinned-one").unwrap().score;
+        assert!(pinned > plain);
+    }
+
+    #[test]
+    fn project_filter_drops_unscoped_hits() {
+        let mut scoped = hit("Decision", "scoped", 1.0, "fulltext", false);
+        scoped.project = Some("hippo".into());
+        let unscoped = hit("Decision", "global", 5.0, "fulltext", false);
+        let kept = filter_project(vec![scoped, unscoped], Some("hippo"));
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].name, "scoped");
     }
 }

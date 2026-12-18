@@ -43,7 +43,16 @@ fn seed_like_writes_succeed() {
             pinned: false,
             status: Some(MemoryStatus::Active),
             valid_from: None,
+            expires_at: None,
             embedding: None,
+            scope: None,
+            expected_revision: None,
+            create_only: false,
+            append_sections: Default::default(),
+            tags: vec![],
+            derived_from: None,
+            sensitivity: None,
+            audience: vec![],
         },
     );
     assert!(name.is_ok(), "write_memory failed: {:?}", name.err());
@@ -60,9 +69,18 @@ fn seed_like_writes_succeed() {
             k: 5,
             include_superseded: false,
             as_of: None,
+            as_of_recorded: None,
             answer: false,
+            scopes: vec![],
+            sources: vec![],
+            tags: vec![],
+            since: None,
+            until: None,
+            for_audience: vec![],
+            max_sensitivity: None,
         },
         None,
+        &memory_core::RetrievalConfig::default(),
     );
     assert!(recall.is_ok(), "recall failed: {:?}", recall.err());
 

@@ -4,9 +4,12 @@
 //! `initialize`, `ping`, `tools/list` and `tools/call`. Tools map to the same
 //! operations as the REST API via [`crate::catalogue`].
 
-use crate::api::{CypherBody, GetNodeQuery, ProjectLimitQuery, SyncBody, TimelineParams};
+use crate::api::{
+    CypherBody, EpisodeLookup, FeedbackBody, GetNodeQuery, LinkBody, NeighborQuery,
+    ProjectLimitQuery, SyncBody, TimelineParams,
+};
 use crate::catalogue;
-use crate::ops::default_since;
+use crate::ops::{default_since, tool_allowed};
 use crate::AppState;
 use axum::{extract::State, http::StatusCode, response::IntoResponse, response::Response, Json};
 use memory_core::{
@@ -20,6 +23,22 @@ pub const PROTOCOL_VERSION: &str = "2025-03-26";
 /// Tool catalogue returned by `tools/list` (generated from [`catalogue::operations`]).
 pub fn tools() -> Value {
     catalogue::mcp_tools()
+}
+
+fn visible_tools() -> Value {
+    match tools() {
+        Value::Array(tools) => Value::Array(
+            tools
+                .into_iter()
+                .filter(|tool| {
+                    tool.get("name")
+                        .and_then(|name| name.as_str())
+                        .is_some_and(crate::ops::tool_allowed)
+                })
+                .collect(),
+        ),
+        other => other,
+    }
 }
 
 fn parse_label(v: &Value) -> Result<NodeLabel> {
@@ -95,8 +114,7 @@ pub async fn call_tool(state: &AppState, name: &str, args: Value) -> Result<Valu
             let mut a = args.clone();
             a["label"] = serde_json::to_value(parse_label(&args["label"])?)?;
             let mem: MemoryWrite = serde_json::from_value(a)?;
-            let name = state.write_memory(mem).await?;
-            Ok(json!({"name": name}))
+            Ok(serde_json::to_value(state.write_memory(mem).await?)?)
         }
         "memory_ingest_episode" => {
             let mut a = args.clone();
@@ -104,13 +122,32 @@ pub async fn call_tool(state: &AppState, name: &str, args: Value) -> Result<Valu
                 a["source"] = json!("coding_agent");
             }
             let ep: EpisodeInput = serde_json::from_value(a)?;
-            let name = state.ingest_episode(ep).await?;
-            Ok(json!({"episode": name}))
+            Ok(serde_json::to_value(state.ingest_episode(ep).await?)?)
         }
-        "memory_get_node" => {
+        "memory_get_node" | "memory_get" => {
             let q: GetNodeQuery = serde_json::from_value(args)?;
-            let label = parse_label(&json!(q.label))?.as_str().to_string();
-            state.get_node(label, q.name).await
+            let label = match q.label.as_deref() {
+                Some(label) if !label.is_empty() => {
+                    Some(parse_label(&json!(label))?.as_str().to_string())
+                }
+                _ => None,
+            };
+            state
+                .get_node(q.id, label, q.name, q.scope, q.revision)
+                .await
+        }
+        "memory_episode_get" => {
+            let q: EpisodeLookup = serde_json::from_value(args)?;
+            Ok(serde_json::to_value(
+                state.read_episode(q.id, q.scope, q.external_id).await?,
+            )?)
+        }
+        "memory_link" => {
+            let body: LinkBody = serde_json::from_value(args)?;
+            state
+                .link_nodes(body.from, body.to, body.rel, body.segment_keys, body.url)
+                .await?;
+            Ok(json!({"ok": true}))
         }
         "memory_dream" => {
             let req: DreamRequest = serde_json::from_value(args)?;
@@ -119,6 +156,18 @@ pub async fn call_tool(state: &AppState, name: &str, args: Value) -> Result<Valu
         "memory_sync" => {
             let body: SyncBody = serde_json::from_value(args)?;
             state.sync(body.message).await
+        }
+        "memory_status" => Ok(serde_json::to_value(state.status().await?)?),
+        "memory_neighbors" => {
+            let q: NeighborQuery = serde_json::from_value(args)?;
+            let depth = q.depth.unwrap_or(1) as usize;
+            let neighbors = state.neighbors(q.id, depth).await?;
+            Ok(json!({"neighbors": neighbors}))
+        }
+        "memory_feedback" => {
+            let body: FeedbackBody = serde_json::from_value(args)?;
+            state.feedback(body.id, body.signal).await?;
+            Ok(json!({"ok": true}))
         }
         "memory_cypher_read" => {
             let body: CypherBody = serde_json::from_value(args)?;
@@ -167,7 +216,7 @@ pub async fn handle_message(state: &AppState, msg: Value) -> Option<Value> {
             }),
         ),
         "ping" => rpc_ok(id, json!({})),
-        "tools/list" => rpc_ok(id, json!({"tools": tools()})),
+        "tools/list" => rpc_ok(id, json!({"tools": visible_tools()})),
         "tools/call" => {
             let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(Value::Null);
@@ -175,6 +224,9 @@ pub async fn handle_message(state: &AppState, msg: Value) -> Option<Value> {
             if name.is_empty() {
                 is_error = true;
                 rpc_error(id, -32602, "missing tool name")
+            } else if !tool_allowed(name) {
+                is_error = true;
+                rpc_error(id, -32602, "forbidden")
             } else {
                 match call_tool(state, name, args).await {
                     Ok(v) => {
@@ -193,7 +245,11 @@ pub async fn handle_message(state: &AppState, msg: Value) -> Option<Value> {
                         is_error = true;
                         rpc_ok(
                             id,
-                            json!({"content": [{"type": "text", "text": e.to_string()}], "isError": true}),
+                            json!({
+                                "content": [{"type": "text", "text": e.to_string()}],
+                                "isError": true,
+                                "code": e.code(),
+                            }),
                         )
                     }
                 }

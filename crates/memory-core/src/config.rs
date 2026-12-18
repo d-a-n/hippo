@@ -27,6 +27,27 @@ pub struct Config {
     /// Verbose logging to `~/.hippo/logs` (daily rotation, 7-day retention).
     #[serde(default)]
     pub log: LogConfig,
+    /// Secret redaction applied before persist, embed, and model calls.
+    #[serde(default)]
+    pub redaction: RedactionConfig,
+}
+
+/// Patterns replaced with `<redacted:kind>` before text is stored or sent to a model.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct RedactionConfig {
+    /// Built-in token patterns run when this is true.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Additional regexes. Each match is replaced with `<redacted:custom>`.
+    #[serde(default)]
+    pub extra: Vec<String>,
+    /// Minimum length of a high-entropy token to redact. `0` disables the entropy rule.
+    #[serde(default = "default_entropy_len")]
+    pub entropy_min_len: usize,
+}
+
+fn default_entropy_len() -> usize {
+    40
 }
 
 /// Vault location and which frontmatter fields map to markdown body sections.
@@ -60,7 +81,8 @@ pub struct ServerConfig {
     /// Bind address, e.g. `127.0.0.1:8765`.
     #[serde(default = "default_bind")]
     pub bind: String,
-    /// Optional bearer token; when set, all routes except `/healthz` require `Authorization: Bearer …`.
+    /// Bearer token. When set, every route except `/healthz` requires `Authorization: Bearer …`.
+    /// Required when `bind` is not a loopback address.
     #[serde(default)]
     pub auth_token: Option<String>,
     /// Enable the Streamable HTTP MCP endpoint at `/mcp`.
@@ -69,6 +91,48 @@ pub struct ServerConfig {
     /// Max characters for session-start briefs.
     #[serde(default = "default_brief_chars")]
     pub session_brief_max_chars: usize,
+    /// Browser origins allowed to call the daemon. Empty sends no cross-origin allowlist.
+    #[serde(default)]
+    pub cors_origins: Vec<String>,
+    /// Extra `Host` names accepted besides loopback (`localhost`, `127.0.0.1`, `::1`) and `bind`.
+    /// Compared without a port, case-insensitively.
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
+    /// Named bearer tokens, stored as SHA-256 hashes. Re-read when the config file changes.
+    #[serde(default)]
+    pub tokens: Vec<TokenConfig>,
+    /// This vault's replica id. When a scope's `owner` is a different id, local writes return `not_owner`.
+    #[serde(default)]
+    pub replica: String,
+}
+
+/// A named capability token. The bearer secret is not stored; `hash` is its SHA-256 hex digest.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct TokenConfig {
+    /// Name written to the audit log.
+    pub name: String,
+    /// SHA-256 hex of the bearer secret.
+    pub hash: String,
+    /// Capabilities. `admin` includes the others.
+    #[serde(default)]
+    pub caps: Vec<crate::access::Capability>,
+    /// Scope globs this token may read. `*` reads every scope.
+    #[serde(default = "default_star")]
+    pub read_scopes: Vec<String>,
+    /// Scope globs this token may write.
+    #[serde(default)]
+    pub write_scopes: Vec<String>,
+    /// Highest sensitivity this token may read.
+    #[serde(default = "default_restricted")]
+    pub max_sensitivity: crate::types::Sensitivity,
+}
+
+fn default_star() -> Vec<String> {
+    vec!["*".into()]
+}
+
+fn default_restricted() -> crate::types::Sensitivity {
+    crate::types::Sensitivity::Restricted
 }
 
 fn default_bind() -> String {
@@ -88,6 +152,10 @@ impl Default for ServerConfig {
             auth_token: None,
             mcp_enabled: true,
             session_brief_max_chars: default_brief_chars(),
+            cors_origins: Vec::new(),
+            allowed_hosts: Vec::new(),
+            tokens: Vec::new(),
+            replica: String::new(),
         }
     }
 }
@@ -138,6 +206,16 @@ fn default_anthropic_model() -> String {
 }
 fn default_timeout_secs() -> u64 {
     120
+}
+
+impl Default for RedactionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            extra: Vec::new(),
+            entropy_min_len: default_entropy_len(),
+        }
+    }
 }
 
 impl Default for LlmConfig {
@@ -272,9 +350,13 @@ pub struct RetrievalConfig {
     /// Weight for the full-text channel.
     #[serde(default = "default_ft_weight")]
     pub fulltext_weight: f64,
-    /// Multiplier applied to pinned / authoritative memories.
+    /// Multiplier applied to pinned memories and to labels in `authority_labels`.
     #[serde(default = "default_authority")]
     pub authority_boost: f64,
+    /// Labels that receive `authority_boost` even when they are not pinned.
+    /// Matched case-insensitively. Defaults to `standard`.
+    #[serde(default = "default_authority_labels")]
+    pub authority_labels: Vec<String>,
 }
 
 fn default_rrf_c() -> f64 {
@@ -289,6 +371,9 @@ fn default_ft_weight() -> f64 {
 fn default_authority() -> f64 {
     1.15
 }
+fn default_authority_labels() -> Vec<String> {
+    vec!["standard".into()]
+}
 
 impl Default for RetrievalConfig {
     fn default() -> Self {
@@ -297,6 +382,7 @@ impl Default for RetrievalConfig {
             vector_weight: default_vector_weight(),
             fulltext_weight: default_ft_weight(),
             authority_boost: default_authority(),
+            authority_labels: default_authority_labels(),
         }
     }
 }
@@ -407,7 +493,112 @@ impl Config {
                 "dream.contradiction_band_min must be < contradiction_band_max".into(),
             ));
         }
+        let has_token = self
+            .server
+            .auth_token
+            .as_ref()
+            .is_some_and(|t| !t.trim().is_empty())
+            || self.server.tokens.iter().any(|t| !t.hash.trim().is_empty());
+        if !bind_is_loopback(&self.server.bind) && !has_token {
+            return Err(Error::Config(
+                "server.auth_token or server.tokens is required when server.bind is not a loopback address".into(),
+            ));
+        }
+        for token in &self.server.tokens {
+            if token.name.trim().is_empty() || token.hash.trim().is_empty() {
+                return Err(Error::Config(
+                    "each server.tokens entry needs a name and a sha256 hash".into(),
+                ));
+            }
+        }
+        for pattern in &self.redaction.extra {
+            if regex::Regex::new(pattern).is_err() {
+                return Err(Error::Config(format!(
+                    "redaction.extra pattern `{pattern}` is not a valid regex"
+                )));
+            }
+        }
+        for origin in &self.server.cors_origins {
+            if !valid_cors_origin(origin) {
+                return Err(Error::Config(format!(
+                    "server.cors_origins entry `{origin}` must be an http or https origin"
+                )));
+            }
+        }
         Ok(())
+    }
+}
+
+/// True when `bind` is a loopback address (`localhost`, `127.x.x.x`, or `::1`).
+pub fn bind_is_loopback(bind: &str) -> bool {
+    is_loopback_host(host_name(bind))
+}
+
+/// True when the request `Host` header is loopback, the bind host, or an allowed extra name.
+/// An empty header is rejected.
+pub fn host_allowed(host_header: &str, bind: &str, extra: &[String]) -> bool {
+    let host_header = host_header.trim();
+    if host_header.is_empty() {
+        return false;
+    }
+    let name = host_name(host_header);
+    if is_loopback_host(name) {
+        return true;
+    }
+    let bind_name = host_name(bind);
+    if !bind_name.is_empty() && name.eq_ignore_ascii_case(bind_name) {
+        return true;
+    }
+    extra.iter().any(|allowed| {
+        let allowed = allowed.trim();
+        !allowed.is_empty()
+            && (name.eq_ignore_ascii_case(host_name(allowed))
+                || host_header.eq_ignore_ascii_case(allowed))
+    })
+}
+
+fn host_name(host: &str) -> &str {
+    let host = host.trim();
+    if let Some(rest) = host.strip_prefix('[') {
+        if let Some((name, _)) = rest.split_once(']') {
+            return name;
+        }
+    }
+    if let Some((name, port)) = host.rsplit_once(':') {
+        if !name.is_empty() && port.chars().all(|c| c.is_ascii_digit()) {
+            return name;
+        }
+    }
+    host
+}
+
+fn is_loopback_host(name: &str) -> bool {
+    let name = name.trim();
+    if name.eq_ignore_ascii_case("localhost") || name == "::1" {
+        return true;
+    }
+    let mut parts = name.split('.');
+    let octets = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    );
+    matches!(
+        octets,
+        (Some("127"), Some(a), Some(b), Some(c), None)
+            if [a, b, c].iter().all(|part| part.parse::<u8>().is_ok())
+    )
+}
+
+fn valid_cors_origin(origin: &str) -> bool {
+    let rest = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"));
+    match rest {
+        Some(host) => !host.is_empty() && !host.chars().any(|c| c.is_whitespace()),
+        None => false,
     }
 }
 
@@ -527,5 +718,36 @@ mod tests {
         assert_eq!(parse_bool_env("no"), Some(false));
         assert_eq!(parse_bool_env("maybe"), None);
         assert_eq!(parse_bool_env(""), None);
+    }
+
+    #[test]
+    fn non_loopback_bind_requires_a_token() {
+        let mut cfg = Config::default();
+        cfg.server.bind = "0.0.0.0:8765".into();
+        assert!(cfg.validate().is_err());
+        cfg.server.auth_token = Some("secret".into());
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn host_allowlist_accepts_loopback_and_extras_only() {
+        assert!(host_allowed("127.0.0.1:8765", "127.0.0.1:8765", &[]));
+        assert!(host_allowed("localhost", "127.0.0.1:8765", &[]));
+        assert!(host_allowed("[::1]:8765", "127.0.0.1:8765", &[]));
+        assert!(!host_allowed("evil.example", "127.0.0.1:8765", &[]));
+        assert!(!host_allowed("", "127.0.0.1:8765", &[]));
+        let extra = vec!["hippo.internal".into()];
+        assert!(host_allowed("hippo.internal:8765", "0.0.0.0:8765", &extra));
+        assert!(!bind_is_loopback("0.0.0.0:8765"));
+        assert!(bind_is_loopback("localhost:8765"));
+    }
+
+    #[test]
+    fn cors_origins_must_be_http_urls() {
+        let mut cfg = Config::default();
+        cfg.server.cors_origins = vec!["javascript:alert(1)".into()];
+        assert!(cfg.validate().is_err());
+        cfg.server.cors_origins = vec!["http://127.0.0.1:3000".into()];
+        assert!(cfg.validate().is_ok());
     }
 }
