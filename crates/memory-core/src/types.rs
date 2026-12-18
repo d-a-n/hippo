@@ -976,6 +976,12 @@ pub struct Neighbor {
     pub rel: String,
     #[serde(default)]
     pub title: Option<String>,
+    /// Sensitivity stored on the neighbor, when present.
+    #[serde(default)]
+    pub sensitivity: Option<String>,
+    /// Audience on a private or restricted neighbor.
+    #[serde(default)]
+    pub audience: Vec<String>,
 }
 
 /// Update scope metadata. Omitted fields stay as they are.

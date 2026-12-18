@@ -359,7 +359,7 @@ impl DreamEngine {
                     if let Some(scope) = write.scope.clone() {
                         MemoryRepository::claim_scope(vault, &scope, &replica)?;
                     }
-                    MemoryRepository::write_memory_with(vault, write, &redaction)?;
+                    MemoryRepository::write_memory_with(vault, write, &redaction, false)?;
                 }
                 MemoryRepository::mark_episode_consolidated(vault, &ep_name)
             });

@@ -4,7 +4,7 @@
 //! inside the label. A scope is therefore part of the file key, not a directory.
 //! The public id `hippo://<scope>/<label>/<slug>` hides that key.
 
-use crate::{slugify, Error, Result};
+use crate::{slugify, Error, NodeLabel, Result};
 
 /// Scope used when a write names neither `scope` nor `project`.
 pub const DEFAULT_SCOPE: &str = "default";
@@ -140,7 +140,15 @@ pub fn parse_public_id(raw: &str) -> Result<NodeRef> {
         )));
     }
     let slug = slugify(parts[parts.len() - 1]);
-    let label = label_snake(parts[parts.len() - 2]);
+    let label = NodeLabel::parse(parts[parts.len() - 2])
+        .ok_or_else(|| {
+            Error::Validation(format!(
+                "id `{raw}` has an unknown or unsafe label `{}`",
+                parts[parts.len() - 2]
+            ))
+        })?
+        .as_str()
+        .to_ascii_lowercase();
     let scope = normalize_scope(&parts[..parts.len() - 2].join("/"))?;
     if slug.is_empty() || slug == "untitled" {
         return Err(Error::Validation(format!("id `{raw}` has an empty slug")));
@@ -151,6 +159,22 @@ pub fn parse_public_id(raw: &str) -> Result<NodeRef> {
         slug,
         revision,
     }))
+}
+
+/// Labels safe to interpolate into Cypher. Anything else is rejected.
+pub fn cypher_node_label(raw: &str) -> Result<&'static str> {
+    if let Some(label) = NodeLabel::parse(raw) {
+        return Ok(label.as_str());
+    }
+    match raw.trim() {
+        "Scope" | "scope" => Ok("Scope"),
+        "Chunk" | "chunk" => Ok("Chunk"),
+        "Tombstone" | "tombstone" => Ok("Tombstone"),
+        "Meta" | "meta" => Ok("Meta"),
+        other => Err(Error::Validation(format!(
+            "unknown or unsafe node label `{other}`"
+        ))),
+    }
 }
 
 /// `slack/*` matches one trailing segment. `*` matches every scope.
@@ -264,6 +288,13 @@ mod tests {
             open_key("default/hippo", "retry-policy"),
             "default__hippo__retry-policy"
         );
+    }
+
+    #[test]
+    fn public_id_rejects_cypher_injection_in_the_label() {
+        let evil = "hippo://default/episode) MATCH (m) DETACH DELETE m // /x";
+        assert!(parse_public_id(evil).is_err());
+        assert!(cypher_node_label("episode) MATCH (m) DETACH DELETE m //").is_err());
     }
 
     #[test]

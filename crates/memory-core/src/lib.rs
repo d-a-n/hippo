@@ -21,9 +21,9 @@ pub use config::{
 pub use error::{Error, Result};
 pub use fence::{fence_untrusted, UntrustedBlock};
 pub use identity::{
-    archived_key, code_scope_from_remote, content_hash, label_snake, legacy_scope, normalize_scope,
-    open_key, parse_public_id, public_id, resolve_scope, scope_key, scope_matches, scope_public_id,
-    NodeRef, PublicId, DEFAULT_SCOPE,
+    archived_key, code_scope_from_remote, content_hash, cypher_node_label, label_snake,
+    legacy_scope, normalize_scope, open_key, parse_public_id, public_id, resolve_scope, scope_key,
+    scope_matches, scope_public_id, NodeRef, PublicId, DEFAULT_SCOPE,
 };
 pub use redact::{redact, redact_owned};
 pub use slug::{sanitize_slug, slugify};

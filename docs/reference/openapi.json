@@ -3895,6 +3895,22 @@
               "null"
             ],
             "default": null
+          },
+          "sensitivity": {
+            "description": "Sensitivity stored on the neighbor, when present.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "audience": {
+            "description": "Audience on a private or restricted neighbor.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
           }
         },
         "required": [

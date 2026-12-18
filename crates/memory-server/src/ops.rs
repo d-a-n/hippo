@@ -5,7 +5,7 @@ use chrono::{DateTime, Duration, Utc};
 use memory_core::{
     fence_untrusted, note_visible, redact_owned, resolve_scope, Access, Capability, ChangeRecord,
     DreamReport, DreamRequest, EpisodeInput, EpisodeRecord, EpisodeSource, EpisodeWriteResult,
-    Error, ExportedNote, ImportReport, MemoryWrite, NodeLabel, RecallHit, RecallQuery,
+    Error, ExportedNote, ImportReport, MemoryWrite, NodeLabel, NodeRef, RecallHit, RecallQuery,
     RecallResponse, RecordedMemory, Result, ScopeInfo, ScopeUpdate, Sensitivity, SessionBrief,
     StatusResponse, TimelineItem, TimelineQuery,
 };
@@ -121,11 +121,12 @@ impl AppState {
         let redaction = self.coordinator.config().redaction.clone();
         let replica = self.coordinator.config().server.replica.clone();
         let scope_claim = scope.clone();
+        let allow_lower = access.allows(Capability::Curate);
         let written = {
             let ep = ep.clone();
             self.blocking(move |v| {
                 MemoryRepository::claim_scope(v, &scope_claim, &replica)?;
-                MemoryRepository::ingest_episode_with(v, &ep, &redaction)
+                MemoryRepository::ingest_episode_with(v, &ep, &redaction, allow_lower)
             })
             .await?
         };
@@ -170,12 +171,14 @@ impl AppState {
         }
         let allow_lower = access.allows(Capability::Curate);
         let replica = self.coordinator.config().server.replica.clone();
-        let scope_claim = scope.clone();
+        let access_check = access.clone();
         let recorded = self
             .blocking(move |v| {
-                MemoryRepository::claim_scope(v, &scope_claim, &replica)?;
                 MemoryRepository::apply_inherited_trust(v, &mut mem, allow_lower)?;
-                MemoryRepository::write_memory_with(v, &mem, &redaction)
+                let final_scope = resolve_scope(mem.scope.as_deref(), mem.project.as_deref())?;
+                access_check.constrain_scopes(std::slice::from_ref(&final_scope), true)?;
+                MemoryRepository::claim_scope(v, &final_scope, &replica)?;
+                MemoryRepository::write_memory_with(v, &mem, &redaction, allow_lower)
             })
             .await?;
         self.audit(
@@ -573,8 +576,11 @@ impl AppState {
     ) -> Result<Vec<ChangeRecord>> {
         let access = guard(Capability::Read)?;
         let scopes = access.constrain_scopes(&scopes, false)?;
-        self.blocking(move |v| MemoryRepository::changes(v, since, &scopes, limit))
-            .await
+        let ceiling = access.ceiling(None, false);
+        self.blocking(move |v| {
+            MemoryRepository::changes_filtered(v, since, &scopes, limit, Some(ceiling))
+        })
+        .await
     }
 
     pub async fn export_notes(
@@ -585,8 +591,11 @@ impl AppState {
     ) -> Result<Vec<ExportedNote>> {
         let access = guard(Capability::Read)?;
         let scopes = access.constrain_scopes(&scopes, false)?;
-        self.blocking(move |v| MemoryRepository::export_notes(v, since, &scopes, limit))
-            .await
+        let ceiling = access.ceiling(None, false);
+        self.blocking(move |v| {
+            MemoryRepository::export_notes_filtered(v, since, &scopes, limit, Some(ceiling))
+        })
+        .await
     }
 
     pub async fn import_notes(
@@ -637,15 +646,24 @@ impl AppState {
         Ok(hops
             .into_iter()
             .filter(|hop| {
-                access
-                    .constrain_scopes(std::slice::from_ref(&hop.scope), false)
-                    .is_ok()
+                visible_note(
+                    Some(&hop.scope),
+                    hop.sensitivity.as_deref().and_then(Sensitivity::parse),
+                    &hop.audience,
+                    &access,
+                )
             })
             .collect())
     }
 
     pub async fn feedback(&self, id: String, signal: String) -> Result<()> {
         let access = guard(Capability::Feedback)?;
+        let NodeRef::Node(parsed) = memory_core::parse_public_id(&id)? else {
+            return Err(Error::Validation("feedback expects a note id".into()));
+        };
+        // Feedback mutates a note but is scoped by the read grant when write is unset.
+        let use_write = !access.write_scopes.is_empty();
+        access.constrain_scopes(std::slice::from_ref(&parsed.scope), use_write)?;
         let id2 = id.clone();
         let signal2 = signal.clone();
         let res = self

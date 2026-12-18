@@ -5,8 +5,8 @@ use crate::mutate::next_change_seq;
 use crate::value::*;
 use crate::Vault;
 use memory_core::{
-    parse_public_id, parse_transcript, public_id, slugify, Error, ExportedNote, Neighbor, NodeRef,
-    Result,
+    cypher_node_label, parse_public_id, parse_transcript, public_id, slugify, Error, ExportedNote,
+    Neighbor, NodeRef, Result,
 };
 use relate::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +19,7 @@ pub fn purge(vault: &Vault, id: &str) -> Result<()> {
             "purge expects a note id, not a scope id".into(),
         ));
     };
-    let label = pascal(&parsed.label);
+    let label = cypher_node_label(&parsed.label)?.to_string();
     // Tombstone the open revision when the public id has no @rev, so replicas close
     // the live successor instead of a already-closed revision 1.
     let revision = match parsed.revision {
@@ -105,7 +105,7 @@ pub fn feedback(vault: &Vault, id: &str, signal: &str) -> Result<()> {
             )))
         }
     };
-    let label = pascal(&parsed.label);
+    let label = cypher_node_label(&parsed.label)?;
     let mut conn = vault.connect()?;
     let mut params = BTreeMap::new();
     params.insert("scope".into(), str_val(&parsed.scope));
@@ -130,11 +130,8 @@ pub fn neighbors(vault: &Vault, id: &str, depth: usize) -> Result<Vec<memory_cor
     };
     let mut seen = BTreeSet::new();
     seen.insert(parsed.slug.clone());
-    let mut frontier = vec![(
-        parsed.scope.clone(),
-        parsed.slug.clone(),
-        pascal(&parsed.label),
-    )];
+    let start_label = cypher_node_label(&parsed.label)?.to_string();
+    let mut frontier = vec![(parsed.scope.clone(), parsed.slug.clone(), start_label)];
     let mut out = Vec::new();
     for _ in 0..depth {
         let mut next = Vec::new();
@@ -143,7 +140,9 @@ pub fn neighbors(vault: &Vault, id: &str, depth: usize) -> Result<Vec<memory_cor
                 if !seen.insert(format!("{}:{}", hop.scope, hop.slug)) {
                     continue;
                 }
-                next.push((hop.scope.clone(), hop.slug.clone(), hop.label.clone()));
+                if let Ok(safe) = cypher_node_label(&hop.label) {
+                    next.push((hop.scope.clone(), hop.slug.clone(), safe.to_string()));
+                }
                 out.push(hop);
             }
         }
@@ -153,6 +152,7 @@ pub fn neighbors(vault: &Vault, id: &str, depth: usize) -> Result<Vec<memory_cor
 }
 
 fn one_hop(vault: &Vault, label: &str, scope: &str, slug: &str) -> Result<Vec<Neighbor>> {
+    let label = cypher_node_label(label)?;
     let mut conn = vault.connect()?;
     let mut params = BTreeMap::new();
     params.insert("scope".into(), str_val(scope));
@@ -160,7 +160,8 @@ fn one_hop(vault: &Vault, label: &str, scope: &str, slug: &str) -> Result<Vec<Ne
     let q = format!(
         "MATCH (n:{label} {{scope: $scope, slug: $slug}})-[r]-(m) \
          WHERE m.closedAt IS NULL \
-         RETURN type(r) AS rel, labels(m)[0] AS label, m.scope AS scope, m.slug AS slug, m.title AS title"
+         RETURN type(r) AS rel, labels(m)[0] AS label, m.scope AS scope, m.slug AS slug, \
+                m.title AS title, m.sensitivity AS sensitivity, m.audience AS audience"
     );
     let res = conn.query_with_params(&q, params).map_err(map_err)?;
     let mut hops = Vec::new();
@@ -172,13 +173,22 @@ fn one_hop(vault: &Vault, label: &str, scope: &str, slug: &str) -> Result<Vec<Ne
         if slug.is_empty() || label.is_empty() {
             continue;
         }
+        let Ok(safe_label) = cypher_node_label(&label) else {
+            continue;
+        };
+        let audience = match map.get("audience") {
+            Some(Value::List(list)) => list.iter().filter_map(as_string).collect(),
+            _ => Vec::new(),
+        };
         hops.push(Neighbor {
-            id: public_id(&scope, &label, &slug, None),
+            id: public_id(&scope, safe_label, &slug, None),
             rel: as_string(map.get("rel").unwrap_or(&Value::Null)).unwrap_or_default(),
-            label,
+            label: safe_label.to_string(),
             scope,
             slug,
             title: as_string(map.get("title").unwrap_or(&Value::Null)),
+            sensitivity: as_string(map.get("sensitivity").unwrap_or(&Value::Null)),
+            audience,
         });
     }
     Ok(hops)
@@ -314,12 +324,4 @@ fn ignore_chunks(vault: &std::path::Path) {
     }
     next.push_str("Chunk/\n");
     let _ = std::fs::write(path, next);
-}
-
-fn pascal(snake: &str) -> String {
-    let mut chars = snake.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
-    }
 }

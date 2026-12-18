@@ -9,9 +9,9 @@ use crate::value::*;
 use crate::Vault;
 use chrono::Utc;
 use memory_core::{
-    archived_key, open_key, parse_public_id, public_id, scope_key, scope_matches, scope_public_id,
-    slugify, ChangeRecord, Error, ExportedNote, ImportReport, NodeRef, Result, ScopeInfo,
-    ScopeUpdate, Sensitivity,
+    archived_key, cypher_node_label, note_visible, open_key, parse_public_id, public_id, scope_key,
+    scope_matches, scope_public_id, slugify, ChangeRecord, Error, ExportedNote, ImportReport,
+    NodeRef, Result, ScopeInfo, ScopeUpdate, Sensitivity,
 };
 use relate::Value;
 use std::collections::BTreeMap;
@@ -130,6 +130,16 @@ pub fn changes(
     scopes: &[String],
     limit: usize,
 ) -> Result<Vec<ChangeRecord>> {
+    changes_filtered(vault, since, scopes, limit, None)
+}
+
+pub fn changes_filtered(
+    vault: &Vault,
+    since: u64,
+    scopes: &[String],
+    limit: usize,
+    max_sensitivity: Option<Sensitivity>,
+) -> Result<Vec<ChangeRecord>> {
     let limit = limit.clamp(1, 1000);
     let batch = (limit.saturating_mul(8)).clamp(200, 1000);
     let mut since = since;
@@ -145,7 +155,8 @@ pub fn changes(
                  WHERE n.changeSeq > $since AND n.changeOp IS NOT NULL \
                  RETURN n.changeSeq AS cursor, n.changeOp AS op, n.scope AS scope, n.slug AS slug, \
                         n.revision AS revision, n.recordedAt AS at, n.closedAt AS closedAt, \
-                        labels(n)[0] AS label, n.targetId AS targetId \
+                        labels(n)[0] AS label, n.targetId AS targetId, \
+                        n.sensitivity AS sensitivity, n.audience AS audience \
                  ORDER BY n.changeSeq \
                  LIMIT $limit",
                 params,
@@ -163,6 +174,9 @@ pub fn changes(
                 continue;
             }
             let label = as_string(map.get("label").unwrap_or(&Value::Null)).unwrap_or_default();
+            if !feed_note_visible(&label, &map, max_sensitivity) {
+                continue;
+            }
             let slug = as_string(map.get("slug").unwrap_or(&Value::Null)).unwrap_or_default();
             let revision = as_i64(map.get("revision").unwrap_or(&Value::Null)).unwrap_or(1) as u32;
             let op =
@@ -197,11 +211,36 @@ pub fn changes(
     Ok(out)
 }
 
+fn feed_note_visible(
+    label: &str,
+    map: &BTreeMap<String, Value>,
+    max_sensitivity: Option<Sensitivity>,
+) -> bool {
+    if matches!(label, "Tombstone" | "Scope" | "Meta") {
+        return true;
+    }
+    let Some(max) = max_sensitivity else {
+        return true;
+    };
+    let sensitivity = as_string(map.get("sensitivity").unwrap_or(&Value::Null))
+        .as_deref()
+        .and_then(Sensitivity::parse);
+    let audience = match map.get("audience") {
+        Some(Value::List(list)) => list.iter().filter_map(as_string).collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    note_visible(sensitivity, &audience, Some(max), &[])
+}
+
 fn scope_allowed(scopes: &[String], scope: &str) -> bool {
-    scopes.is_empty()
-        || scopes
-            .iter()
-            .any(|pat| scope_matches(pat, scope) || pat == scope)
+    // Empty means "no filter" at the store layer. Callers that enforce tokens
+    // must pass an explicit grant (`*` or concrete scopes) from constrain_scopes.
+    if scopes.is_empty() || scopes.iter().any(|pat| pat == "*") {
+        return true;
+    }
+    scopes
+        .iter()
+        .any(|pat| scope_matches(pat, scope) || pat == scope)
 }
 
 pub fn export_notes(
@@ -209,6 +248,16 @@ pub fn export_notes(
     since: u64,
     scopes: &[String],
     limit: usize,
+) -> Result<Vec<ExportedNote>> {
+    export_notes_filtered(vault, since, scopes, limit, None)
+}
+
+pub fn export_notes_filtered(
+    vault: &Vault,
+    since: u64,
+    scopes: &[String],
+    limit: usize,
+    max_sensitivity: Option<Sensitivity>,
 ) -> Result<Vec<ExportedNote>> {
     let limit = if limit == 0 {
         FEED_LIMIT
@@ -250,6 +299,9 @@ pub fn export_notes(
                 continue;
             }
             let label = as_string(map.get("label").unwrap_or(&Value::Null)).unwrap_or_default();
+            if !feed_note_visible(&label, &map, max_sensitivity) {
+                continue;
+            }
             let slug = as_string(map.get("slug").unwrap_or(&Value::Null)).unwrap_or_default();
             let revision = as_i64(map.get("revision").unwrap_or(&Value::Null)).unwrap_or(1) as u32;
             let op =
@@ -547,7 +599,7 @@ fn apply_delete(
         Some(note.label.clone())
     } else {
         match parse_public_id(&id) {
-            Ok(NodeRef::Node(parsed)) => Some(pascal_label(&parsed.label)),
+            Ok(NodeRef::Node(parsed)) => cypher_node_label(&parsed.label).ok().map(str::to_string),
             _ => None,
         }
     };
@@ -568,14 +620,6 @@ fn apply_delete(
     }
     report.deleted += 1;
     Ok(())
-}
-
-fn pascal_label(snake: &str) -> String {
-    let mut chars = snake.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
-    }
 }
 
 fn find_revision(

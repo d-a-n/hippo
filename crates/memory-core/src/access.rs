@@ -104,13 +104,22 @@ impl Access {
     }
 
     /// Scopes the caller may use. An empty request means "whatever this token can see".
+    /// An empty grant (and no `*`) is forbidden — never fail open to every scope.
     pub fn constrain_scopes(&self, requested: &[String], write: bool) -> Result<Vec<String>> {
         let allowed = if write {
             &self.write_scopes
         } else {
             &self.read_scopes
         };
+        if allowed.is_empty() {
+            return Err(Error::Forbidden(
+                "scope is outside this token's grant".into(),
+            ));
+        }
         if allowed.iter().any(|pat| pat == "*") {
+            if requested.is_empty() {
+                return Ok(vec!["*".into()]);
+            }
             return Ok(requested.to_vec());
         }
         if requested.is_empty() {
@@ -265,5 +274,27 @@ mod tests {
         assert!(access
             .constrain_scopes(&["code/acme".into()], true)
             .is_err());
+    }
+
+    #[test]
+    fn empty_read_grant_does_not_fail_open() {
+        let access = Access {
+            name: "locked".into(),
+            caps: vec![Capability::Read],
+            read_scopes: vec![],
+            write_scopes: vec![],
+            max_sensitivity: Sensitivity::Internal,
+        };
+        assert!(access.constrain_scopes(&[], false).is_err());
+        assert!(access.constrain_scopes(&["default".into()], false).is_err());
+    }
+
+    #[test]
+    fn star_read_grant_stays_explicit() {
+        let access = Access::unrestricted();
+        assert_eq!(
+            access.constrain_scopes(&[], false).unwrap(),
+            vec!["*".to_string()]
+        );
     }
 }

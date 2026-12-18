@@ -5,11 +5,11 @@ use crate::MemoryRepository;
 use crate::Vault;
 use chrono::Utc;
 use memory_core::{
-    apply_segments, archived_key, content_hash, inherit_trust, open_key, parse_public_id,
-    parse_transcript, public_id, redact_owned, resolve_scope, scope_key, slugify, DerivedFrom,
-    DocumentImportReport, EpisodeInput, EpisodeMode, EpisodeRecord, EpisodeSegment, EpisodeSource,
-    EpisodeWriteResult, Error, ImportDocument, MemoryStatus, MemoryWrite, NodeLabel, NodeRef,
-    RecordedMemory, RedactionConfig, Result, Sensitivity,
+    apply_segments, archived_key, content_hash, cypher_node_label, inherit_trust, open_key,
+    parse_public_id, parse_transcript, public_id, redact_owned, resolve_scope, scope_key, slugify,
+    DerivedFrom, DocumentImportReport, EpisodeInput, EpisodeMode, EpisodeRecord, EpisodeSegment,
+    EpisodeSource, EpisodeWriteResult, Error, ImportDocument, MemoryStatus, MemoryWrite, NodeLabel,
+    NodeRef, RecordedMemory, RedactionConfig, Result, Sensitivity,
 };
 use relate::Value;
 use std::collections::BTreeMap;
@@ -46,6 +46,7 @@ struct OpenBelief {
     revision: u32,
     content_hash: String,
     sections: BTreeMap<String, String>,
+    sensitivity: Sensitivity,
 }
 
 pub fn migrate(vault: &Vault) -> Result<usize> {
@@ -149,13 +150,14 @@ pub(crate) fn next_change_seq(vault: &Vault) -> Result<i64> {
 }
 
 pub fn write_memory(vault: &Vault, mem: &MemoryWrite) -> Result<RecordedMemory> {
-    write_memory_with(vault, mem, &RedactionConfig::default())
+    write_memory_with(vault, mem, &RedactionConfig::default(), false)
 }
 
 pub fn write_memory_with(
     vault: &Vault,
     mem: &MemoryWrite,
     redaction: &RedactionConfig,
+    allow_lower: bool,
 ) -> Result<RecordedMemory> {
     let (mem, redaction_count) = redact_memory(mem, redaction);
     let mem = &mem;
@@ -165,10 +167,6 @@ pub fn write_memory_with(
         ));
     }
     let scope = resolve_scope(mem.scope.as_deref(), mem.project.as_deref())?;
-    let sensitivity = mem
-        .sensitivity
-        .unwrap_or_else(|| scope_sensitivity(vault, &scope));
-    let audience = mem.audience.clone();
     let slug = slugify(&mem.name);
     if slug.is_empty() || slug == "untitled" {
         return Err(Error::Validation("name must not be empty".into()));
@@ -185,6 +183,23 @@ pub fn write_memory_with(
     }
 
     let open = find_open(vault, mem.label, &scope, &slug)?;
+    let sensitivity = match mem.sensitivity {
+        Some(requested) => {
+            if let Some(open) = &open {
+                if requested < open.sensitivity && !allow_lower {
+                    return Err(Error::Forbidden(
+                        "curate capability is required to lower sensitivity".into(),
+                    ));
+                }
+            }
+            requested
+        }
+        None => open
+            .as_ref()
+            .map(|o| o.sensitivity)
+            .unwrap_or_else(|| scope_sensitivity(vault, &scope)),
+    };
+    let audience = mem.audience.clone();
     if let Some(expected) = mem.expected_revision {
         match &open {
             Some(open) if open.revision != expected => {
@@ -462,13 +477,14 @@ pub fn write_memory_with(
 }
 
 pub fn ingest_episode(vault: &Vault, ep: &EpisodeInput) -> Result<EpisodeWriteResult> {
-    ingest_episode_with(vault, ep, &RedactionConfig::default())
+    ingest_episode_with(vault, ep, &RedactionConfig::default(), false)
 }
 
 pub fn ingest_episode_with(
     vault: &Vault,
     ep: &EpisodeInput,
     redaction: &RedactionConfig,
+    allow_lower: bool,
 ) -> Result<EpisodeWriteResult> {
     let (ep, redaction_count) = redact_episode(ep, redaction);
     let ep = &ep;
@@ -540,7 +556,8 @@ pub fn ingest_episode_with(
         .as_ref()
         .map(|e| e.body.clone())
         .unwrap_or_default();
-    let (sensitivity, audience) = episode_trust_for(vault, &scope, ep, existing.as_ref());
+    let (sensitivity, audience) =
+        episode_trust_for(vault, &scope, ep, existing.as_ref(), allow_lower)?;
     let (body, stats) = if ep.segments.is_empty() {
         if existing.is_some() && ep.mode != EpisodeMode::Replace {
             (prior_body.clone(), memory_core::SegmentStats::default())
@@ -870,7 +887,8 @@ fn find_open(
     let q = format!(
         "MATCH (n:{}) WHERE n.scope = $scope AND n.slug = $slug AND n.closedAt IS NULL \
          RETURN n.name AS name, n.revision AS revision, n.contentHash AS contentHash, \
-                n.title AS title, n.body AS body, n.tags AS tags, {returns} LIMIT 1",
+                n.title AS title, n.body AS body, n.tags AS tags, n.sensitivity AS sensitivity, \
+                {returns} LIMIT 1",
         label.as_str()
     );
     let res = conn.query_with_params(&q, params).map_err(map_err)?;
@@ -906,6 +924,10 @@ fn find_open(
         revision: as_i64(map.get("revision").unwrap_or(&Value::Null)).unwrap_or(1) as u32,
         content_hash: as_string(map.get("contentHash").unwrap_or(&Value::Null)).unwrap_or_default(),
         sections,
+        sensitivity: as_string(map.get("sensitivity").unwrap_or(&Value::Null))
+            .as_deref()
+            .and_then(Sensitivity::parse)
+            .unwrap_or(Sensitivity::Internal),
     }))
 }
 
@@ -1176,11 +1198,23 @@ fn episode_trust_for(
     scope: &str,
     ep: &EpisodeInput,
     existing: Option<&StoredEpisode>,
-) -> (Sensitivity, Vec<String>) {
-    let base = ep
-        .sensitivity
-        .or_else(|| existing.map(|e| e.sensitivity))
-        .unwrap_or_else(|| scope_sensitivity(vault, scope));
+    allow_lower: bool,
+) -> Result<(Sensitivity, Vec<String>)> {
+    let base = match ep.sensitivity {
+        Some(requested) => {
+            if let Some(existing) = existing {
+                if requested < existing.sensitivity && !allow_lower {
+                    return Err(Error::Forbidden(
+                        "curate capability is required to lower sensitivity".into(),
+                    ));
+                }
+            }
+            requested
+        }
+        None => existing
+            .map(|e| e.sensitivity)
+            .unwrap_or_else(|| scope_sensitivity(vault, scope)),
+    };
     let audience = if ep.audience.is_empty() {
         existing
             .map(|e| e.audience.as_slice())
@@ -1202,7 +1236,7 @@ fn episode_trust_for(
         .iter()
         .map(|segment| (segment.sensitivity, segment.audience.as_slice()))
         .collect();
-    inherit_trust(base, &audience, &segments)
+    Ok(inherit_trust(base, &audience, &segments))
 }
 
 /// Sensitivity and audience stored on an episode, looked up by storage name, slug, or external id.
@@ -1312,7 +1346,7 @@ fn resolve_endpoint(vault: &Vault, reference: &str) -> Result<(String, String)> 
     match parse_public_id(reference) {
         Ok(NodeRef::Scope(path)) => Ok(("Scope".into(), scope_key(&path))),
         Ok(NodeRef::Node(parsed)) => {
-            let label = pascal_label(&parsed.label);
+            let label = cypher_node_label(&parsed.label)?;
             let mut conn = vault.connect()?;
             let mut params = BTreeMap::new();
             params.insert("scope".into(), str_val(&parsed.scope));
@@ -1332,7 +1366,7 @@ fn resolve_endpoint(vault: &Vault, reference: &str) -> Result<(String, String)> 
             let res = conn.query_with_params(&q, params).map_err(map_err)?;
             let name = as_string(res.rows.first().map(|r| &r[0]).unwrap_or(&Value::Null))
                 .ok_or_else(|| Error::NotFound(reference.into()))?;
-            Ok((label, name))
+            Ok((label.to_string(), name))
         }
         Err(_) => {
             let mut conn = vault.connect()?;
@@ -1349,7 +1383,8 @@ fn resolve_endpoint(vault: &Vault, reference: &str) -> Result<(String, String)> 
                 .rows
                 .first()
                 .ok_or_else(|| Error::NotFound(reference.into()))?;
-            let label = as_string(&row[0]).ok_or_else(|| Error::NotFound(reference.into()))?;
+            let raw_label = as_string(&row[0]).ok_or_else(|| Error::NotFound(reference.into()))?;
+            let label = cypher_node_label(&raw_label)?.to_string();
             let name = as_string(&row[1]).ok_or_else(|| Error::NotFound(reference.into()))?;
             Ok((label, name))
         }
@@ -1363,14 +1398,6 @@ fn canonical_rel(raw: &str) -> Result<&'static str> {
         .copied()
         .find(|rel| *rel == upper)
         .ok_or_else(|| Error::Validation(format!("unknown relationship type `{raw}`")))
-}
-
-fn pascal_label(label: &str) -> String {
-    let mut chars = label.chars();
-    match chars.next() {
-        Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
-        None => String::new(),
-    }
 }
 
 /// Import notes from a foreign project. The caller maps kinds onto Hippo labels.
@@ -1482,7 +1509,8 @@ fn import_episode_doc(
     if dry_run || matches!(outcome, DocOutcome::Skipped) {
         return Ok(outcome);
     }
-    ingest_episode_with(vault, &ep, redaction)?;
+    // Document import is admin-backed; allow an explicit lower when the document says so.
+    ingest_episode_with(vault, &ep, redaction, true)?;
     Ok(outcome)
 }
 
@@ -1506,7 +1534,7 @@ fn episode_dry_outcome(
         apply_segments(&prior_body, &ep.segments, ep.mode)?
     };
     let summary = ep.summary.clone().or_else(|| existing.summary.clone());
-    let (sensitivity, audience) = episode_trust_for(vault, scope, ep, Some(existing));
+    let (sensitivity, audience) = episode_trust_for(vault, scope, ep, Some(existing), true)?;
     let changed = existing.body != body
         || existing.summary != summary
         || existing.sensitivity != sensitivity
@@ -1606,7 +1634,7 @@ fn import_memory_doc(
         }
         return Ok(outcome);
     }
-    let written = write_memory_with(vault, &mem, redaction)?;
+    let written = write_memory_with(vault, &mem, redaction, true)?;
     stamp_provenance(
         vault,
         label.as_str(),

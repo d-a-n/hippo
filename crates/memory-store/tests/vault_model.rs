@@ -456,6 +456,76 @@ fn episode_append_keeps_omitted_trust_and_metadata() {
 }
 
 #[test]
+fn lowering_sensitivity_without_curate_is_forbidden() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = open_vault(dir.path());
+    let mut private = decision(
+        "secret-choice",
+        "private body stays private",
+        "slack/acme",
+        at(2024, 7, 1),
+    );
+    private.sensitivity = Some(Sensitivity::Private);
+    MemoryRepository::write_memory(&vault, &private).unwrap();
+
+    let mut lowered = private.clone();
+    lowered.sensitivity = Some(Sensitivity::Public);
+    let err = MemoryRepository::write_memory_with(
+        &vault,
+        &lowered,
+        &memory_core::RedactionConfig::default(),
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::Forbidden(_)), "{err}");
+
+    let mut episode = EpisodeInput {
+        idempotency_key: String::new(),
+        source: EpisodeSource::Slack,
+        body: "private episode".into(),
+        summary: None,
+        agent: None,
+        channel: None,
+        thread_ts: None,
+        permalink: None,
+        author: None,
+        project: None,
+        mentions: vec![],
+        topics: vec![],
+        started_at: Some(at(2024, 7, 1)),
+        ended_at: None,
+        extract_now: false,
+        external_id: Some("priv-ep".into()),
+        scope: Some("slack/acme".into()),
+        source_ref: None,
+        segments: vec![],
+        mode: EpisodeMode::Append,
+        sensitivity: Some(Sensitivity::Private),
+        audience: vec!["owner".into()],
+    };
+    MemoryRepository::ingest_episode(&vault, &episode).unwrap();
+    episode.body = String::new();
+    episode.segments = vec![SegmentInput {
+        segment_key: "m2".into(),
+        at: None,
+        author: None,
+        text: "try to publish".into(),
+        op: SegmentOp::Append,
+        sensitivity: None,
+        audience: vec![],
+    }];
+    episode.sensitivity = Some(Sensitivity::Public);
+    let err = MemoryRepository::ingest_episode_with(
+        &vault,
+        &episode,
+        &memory_core::RedactionConfig::default(),
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::Forbidden(_)), "{err}");
+}
+
+#[test]
 fn identical_memory_write_does_not_phantom_revise() {
     let dir = tempfile::tempdir().unwrap();
     let vault = open_vault(dir.path());

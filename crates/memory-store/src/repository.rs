@@ -39,6 +39,16 @@ impl MemoryRepository {
         crate::feed::changes(vault, since, scopes, limit)
     }
 
+    pub fn changes_filtered(
+        vault: &Vault,
+        since: u64,
+        scopes: &[String],
+        limit: usize,
+        max_sensitivity: Option<memory_core::Sensitivity>,
+    ) -> Result<Vec<memory_core::ChangeRecord>> {
+        crate::feed::changes_filtered(vault, since, scopes, limit, max_sensitivity)
+    }
+
     pub fn export_notes(
         vault: &Vault,
         since: u64,
@@ -46,6 +56,16 @@ impl MemoryRepository {
         limit: usize,
     ) -> Result<Vec<memory_core::ExportedNote>> {
         crate::feed::export_notes(vault, since, scopes, limit)
+    }
+
+    pub fn export_notes_filtered(
+        vault: &Vault,
+        since: u64,
+        scopes: &[String],
+        limit: usize,
+        max_sensitivity: Option<memory_core::Sensitivity>,
+    ) -> Result<Vec<memory_core::ExportedNote>> {
+        crate::feed::export_notes_filtered(vault, since, scopes, limit, max_sensitivity)
     }
 
     pub fn import_notes(
@@ -163,8 +183,9 @@ impl MemoryRepository {
         vault: &Vault,
         ep: &EpisodeInput,
         redaction: &memory_core::RedactionConfig,
+        allow_lower: bool,
     ) -> Result<memory_core::EpisodeWriteResult> {
-        crate::mutate::ingest_episode_with(vault, ep, redaction)
+        crate::mutate::ingest_episode_with(vault, ep, redaction, allow_lower)
     }
 
     pub fn write_memory(vault: &Vault, mem: &MemoryWrite) -> Result<memory_core::RecordedMemory> {
@@ -175,8 +196,9 @@ impl MemoryRepository {
         vault: &Vault,
         mem: &MemoryWrite,
         redaction: &memory_core::RedactionConfig,
+        allow_lower: bool,
     ) -> Result<memory_core::RecordedMemory> {
-        crate::mutate::write_memory_with(vault, mem, redaction)
+        crate::mutate::write_memory_with(vault, mem, redaction, allow_lower)
     }
 
     pub fn apply_inherited_trust(
