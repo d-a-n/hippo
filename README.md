@@ -197,7 +197,7 @@ mkdocs serve   # http://127.0.0.1:8000
 
 See [AGENTS.md](AGENTS.md) for which hand-written pages to update.
 
-**CI** runs fmt, clippy, tests, offline eval, a release build, and `mkdocs build --strict` on every PR (no publish).
+**CI** runs lint/test, a release build, and `mkdocs build --strict` in parallel on every PR (no publish).
 
 **Releases** bump versions from conventional commits on `main`, attach multi-arch `hippo` binaries to GitHub Releases, and refresh [`Formula/hippo.rb`](Formula/hippo.rb) for Homebrew.
 

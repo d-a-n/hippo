@@ -13,8 +13,9 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # fmt → clippy → test stay sequential so they share one restored `target/`.
   check:
-    name: Lint, test, build
+    name: Lint and test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -26,6 +27,8 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: check
 
       - name: Format
         run: cargo fmt --all -- --check
@@ -35,10 +38,23 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Test
+        # Includes memory-eval offline_eval; no separate re-run needed.
         run: cargo test --workspace
 
-      - name: Offline eval
-        run: cargo test -p memory-eval --test offline_eval -- --nocapture
+  # Release profile does not reuse debug artifacts, so this can run in parallel.
+  release:
+    name: Release build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
 
       - name: Release build
         run: cargo build --release -p memory-cli
