@@ -4,7 +4,7 @@
 class Hippo < Formula
   desc "Long-term memory for coding agents"
   homepage "https://github.com/d-a-n/hippo"
-  version "0.1.0"
+  version "0.2.0"
   license "Apache-2.0"
 
   livecheck do
@@ -14,25 +14,26 @@ class Hippo < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/d-a-n/hippo/releases/download/v0.1.0/hippo-v0.1.0-aarch64-apple-darwin.tar.gz"
-      sha256 "e10ca8066ea79974d830eb6906a3b80c34ce8ebf2c0a5122714e167459b8b17b"
+      url "https://github.com/d-a-n/hippo/archive/refs/tags/v0.2.0.tar.gz"
+      sha256 "b8878d8bf4f67c12f197c35525b1bfa6a74e5ab76631d4c05120f182a2533e55"
+      depends_on "rust" => :build
     end
     on_intel do
       # No prebuilt Intel macOS binary yet — build from the release tag.
-      url "https://github.com/d-a-n/hippo/archive/refs/tags/v0.1.0.tar.gz"
-      sha256 "e9dc4357e27a3e1b4ee2e4f9f8d6dc4e7934571659d64561a9140dec9496a12e"
+      url "https://github.com/d-a-n/hippo/archive/refs/tags/v0.2.0.tar.gz"
+      sha256 "b8878d8bf4f67c12f197c35525b1bfa6a74e5ab76631d4c05120f182a2533e55"
       depends_on "rust" => :build
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/d-a-n/hippo/releases/download/v0.1.0/hippo-v0.1.0-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "495ff7f9fccf1edd683ea01b66fe2959824904db70094c3b316678c869fa4cc9"
+      url "https://github.com/d-a-n/hippo/releases/download/v0.2.0/hippo-v0.2.0-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "9453547ea40ed88b53a31c9dbaf8ad013e59d90444e123120dea549584891e50"
     end
     on_intel do
-      url "https://github.com/d-a-n/hippo/releases/download/v0.1.0/hippo-v0.1.0-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "7ae1f3c96ab0742882fe491ae7b886b1b20910a3a5a9a57b48a509cbb1f3a1df"
+      url "https://github.com/d-a-n/hippo/releases/download/v0.2.0/hippo-v0.2.0-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "c73bfcb9e10d6ec91afa9ac62bbd75568ee223abb93503b3d2bc5b164367eb01"
     end
   end
 
@@ -67,14 +68,17 @@ class Hippo < Formula
 
   def caveats
     vault = File.join(Dir.home, ".hippo", "vault")
+    config = File.join(Dir.home, ".hippo", "hippo.toml")
     if self.class.start_background_service
       <<~EOS
         Hippo is running on 127.0.0.1:8765 and will restart at login.
         Vault: #{vault}
+        Config (optional): #{config}
       EOS
     else
       <<~EOS
         Vault: #{vault}
+        Config (optional): #{config}
       EOS
     end
   end
