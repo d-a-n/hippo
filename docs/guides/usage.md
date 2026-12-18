@@ -71,8 +71,12 @@ Enable `[git]` in config before expecting remote push. Dreaming with `auto_git_c
 ## Agent plugins
 
 ```bash
-hippo install-agent cursor --apply
-hippo install-agent opencode --apply
+# User-wide installs (every project on this machine):
+hippo agent-plugins install cursor        # ~/.cursor
+hippo agent-plugins install claude-code   # ~/.claude.json
+hippo agent-plugins install all           # every supported agent
+hippo agent-plugins uninstall cursor
+hippo agent-plugins uninstall all
 # marketplace installers: see plugins/README.md
 ```
 

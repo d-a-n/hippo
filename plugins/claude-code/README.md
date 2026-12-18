@@ -9,6 +9,14 @@ Long-term agent memory backed by your own [Hippo](https://github.com/d-a-n/hippo
 
 ## Install
 
+User-wide MCP (all projects):
+
+```sh
+hippo agent-plugins install claude-code
+```
+
+That merges Hippo into `~/.claude.json` (`mcpServers`). For hooks + skills, also:
+
 ```sh
 claude plugin marketplace add d-a-n/hippo
 claude plugin install hippo@hippo

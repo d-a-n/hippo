@@ -14,15 +14,14 @@ Add this repository as a plugin marketplace in Cursor / Grok Build, then install
 
 Catalog: `.cursor-plugin/marketplace.json` → `plugins/cursor`.
 
-### Local / CLI apply
-
-From a Hippo checkout (or release tree):
+### CLI (user-wide)
 
 ```bash
-hippo install-agent cursor --apply
+hippo agent-plugins install cursor
+hippo agent-plugins uninstall cursor
 ```
 
-This writes project `.cursor/mcp.json` (stdio bridge) and merges session hooks when possible. Prefer the marketplace plugin when available so skills + rules ship together.
+Install merges Hippo into `~/.cursor/mcp.json` and `~/.cursor/hooks.json` so every project gets the MCP bridge and session hooks. Existing servers/hooks are kept. Prefer the marketplace plugin when available so skills + rules ship together.
 
 ### Manual MCP
 

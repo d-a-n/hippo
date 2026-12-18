@@ -63,11 +63,11 @@ Plugins wire SessionStart / SessionEnd (or equivalent) to `hippo hook run --even
 
 | Agent | Typical install |
 |-------|-----------------|
-| Claude Code | `claude plugin marketplace add d-a-n/hippo && claude plugin install hippo@hippo` |
-| Grok Build / Cursor | Marketplace, or `hippo install-agent cursor --apply` |
-| Codex | `codex plugin marketplace add d-a-n/hippo && codex plugin add hippo@hippo` |
-| Pi | `hippo install-agent pi --apply` |
-| OMP | `omp plugin marketplace add d-a-n/hippo && omp plugin install hippo@hippo` |
-| OpenCode | `hippo install-agent opencode --apply` |
+| Claude Code | `hippo agent-plugins install claude-code` (`~/.claude.json`); marketplace for hooks/skills |
+| Grok Build / Cursor | `hippo agent-plugins install cursor` (`~/.cursor`); or marketplace |
+| Codex | `hippo agent-plugins install codex` (`~/.codex`); or marketplace (trust hooks) |
+| Pi | `hippo agent-plugins install pi` (`~/.pi/agent`) |
+| OMP | `hippo agent-plugins install omp` (`~/.omp/agent`); or marketplace |
+| OpenCode | `hippo agent-plugins install opencode` (`~/.config/opencode`) |
 
 Plugin layout, MCP snippets, and skills: [plugins/README.md](https://github.com/d-a-n/hippo/blob/main/plugins/README.md).

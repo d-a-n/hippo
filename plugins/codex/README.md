@@ -15,6 +15,12 @@ codex plugin add hippo@hippo
 
 Then open Codex, run `/hooks`, and **trust** the Hippo hooks. Codex skips untrusted plugin hooks silently.
 
+User-wide MCP only (`~/.codex/config.toml`):
+
+```sh
+hippo agent-plugins install codex
+```
+
 ## What you get
 
 | Piece | Role |

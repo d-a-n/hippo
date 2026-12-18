@@ -16,7 +16,9 @@ This document contains the help content for the `hippo` command-line program.
 * [`hippo hook session-end`↴](#hippo-hook-session-end)
 * [`hippo dream`↴](#hippo-dream)
 * [`hippo sync`↴](#hippo-sync)
-* [`hippo install-agent`↴](#hippo-install-agent)
+* [`hippo agent-plugins`↴](#hippo-agent-plugins)
+* [`hippo agent-plugins install`↴](#hippo-agent-plugins-install)
+* [`hippo agent-plugins uninstall`↴](#hippo-agent-plugins-uninstall)
 * [`hippo status`↴](#hippo-status)
 * [`hippo doctor`↴](#hippo-doctor)
 * [`hippo eval`↴](#hippo-eval)
@@ -35,7 +37,7 @@ Hippo — long-term agent memory on RelateDB
 * `hook` — Coding-agent session hooks (plugin launcher entry: `hippo hook run`)
 * `dream` — Run a dream / consolidation pass
 * `sync` — Checkpoint + git sync
-* `install-agent` — Install / print coding-agent plugin wiring
+* `agent-plugins` — Manage coding-agent plugin wiring (user-wide)
 * `status` — Print vault / LLM status
 * `doctor` — Quick health checks (vault files, config, LLM)
 * `eval` — Offline eval / regression gate
@@ -172,19 +174,40 @@ Checkpoint + git sync
 
 
 
-## `hippo install-agent`
+## `hippo agent-plugins`
 
-Install / print coding-agent plugin wiring
+Manage coding-agent plugin wiring (user-wide)
 
-**Usage:** `hippo install-agent [OPTIONS] <NAME>`
+**Usage:** `hippo agent-plugins <COMMAND>`
+
+###### **Subcommands:**
+
+* `install` — Install Hippo into an agent's user-wide config
+* `uninstall` — Remove Hippo from an agent's user-wide config
+
+
+
+## `hippo agent-plugins install`
+
+Install Hippo into an agent's user-wide config
+
+**Usage:** `hippo agent-plugins install <NAME>`
 
 ###### **Arguments:**
 
-* `<NAME>` — Agent id: claude-code | cursor | grok | codex | pi | omp | opencode
+* `<NAME>` — Agent id: claude-code | cursor | grok | codex | pi | omp | opencode | all
 
-###### **Options:**
 
-* `--apply` — Write local project / user config when supported
+
+## `hippo agent-plugins uninstall`
+
+Remove Hippo from an agent's user-wide config
+
+**Usage:** `hippo agent-plugins uninstall <NAME>`
+
+###### **Arguments:**
+
+* `<NAME>` — Agent id: claude-code | cursor | grok | codex | pi | omp | opencode | all
 
 
 

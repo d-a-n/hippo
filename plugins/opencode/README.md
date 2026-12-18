@@ -8,9 +8,14 @@ Long-term agent memory for [OpenCode](https://opencode.ai).
 
 ## Install
 
+User-wide (all projects):
+
 ```bash
-hippo install-agent opencode --apply
+hippo agent-plugins install opencode
 ```
+
+Merges MCP into `~/.config/opencode/opencode.json` and copies the plugin under
+`~/.config/opencode/plugins/hippo`.
 
 Or add the plugin from a checkout:
 
@@ -18,7 +23,7 @@ Or add the plugin from a checkout:
 opencode plugin add "$(pwd)/plugins/opencode"
 ```
 
-Or merge MCP only into your `opencode.json`:
+Or merge MCP only into your global `opencode.json`:
 
 ```json
 {

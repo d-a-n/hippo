@@ -95,11 +95,11 @@ Hippo ships marketplace / installable plugins (same idea as [ai-memory](https://
 | Agent | Install |
 |-------|---------|
 | **Claude Code** | `claude plugin marketplace add d-a-n/hippo && claude plugin install hippo@hippo` |
-| **Grok Build / Cursor** | Add this repo as a marketplace, or `hippo install-agent cursor --apply` |
+| **Grok Build / Cursor** | Add this repo as a marketplace, or `hippo agent-plugins install cursor` |
 | **Codex** | `codex plugin marketplace add d-a-n/hippo && codex plugin add hippo@hippo` (then trust hooks in `/hooks`) |
-| **Pi** | `hippo install-agent pi --apply` |
+| **Pi** | `hippo agent-plugins install pi` |
 | **OMP** | `omp plugin marketplace add d-a-n/hippo && omp plugin install hippo@hippo` |
-| **OpenCode** | `hippo install-agent opencode --apply` |
+| **OpenCode** | `hippo agent-plugins install opencode` |
 
 See [`plugins/README.md`](plugins/README.md) for layout and options.
 ## How it works
@@ -134,7 +134,7 @@ See [`plugins/README.md`](plugins/README.md) for layout and options.
 
 ```text
 hippo init | serve | mcp-bridge | hook | dream | sync
-      install-agent (claude-code|cursor|codex|pi|omp|opencode)
+      agent-plugins install|uninstall (claude-code|cursor|codex|pi|omp|opencode|all)
       status | doctor | eval
 ```
 

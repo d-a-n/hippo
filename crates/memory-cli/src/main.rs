@@ -67,16 +67,10 @@ pub(crate) enum Commands {
         #[arg(long)]
         message: Option<String>,
     },
-    /// Install / print coding-agent plugin wiring
-    InstallAgent {
-        /// Agent id: claude-code | cursor | grok | codex | pi | omp | opencode
-        name: String,
-        /// Write local project / user config when supported
-        #[arg(long)]
-        apply: bool,
-        /// Deprecated alias for --apply
-        #[arg(long, hide = true)]
-        write: bool,
+    /// Manage coding-agent plugin wiring (user-wide)
+    AgentPlugins {
+        #[command(subcommand)]
+        cmd: AgentPluginsCmd,
     },
     /// Print vault / LLM status
     Status {
@@ -133,6 +127,20 @@ pub(crate) enum HookCmd {
         body: Option<String>,
         #[arg(long)]
         idempotency_key: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum AgentPluginsCmd {
+    /// Install Hippo into an agent's user-wide config
+    Install {
+        /// Agent id: claude-code | cursor | grok | codex | pi | omp | opencode | all
+        name: String,
+    },
+    /// Remove Hippo from an agent's user-wide config
+    Uninstall {
+        /// Agent id: claude-code | cursor | grok | codex | pi | omp | opencode | all
+        name: String,
     },
 }
 
@@ -243,9 +251,10 @@ async fn main() -> Result<()> {
             let out = state.sync(message).await.map_err(anyhow::Error::msg)?;
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
-        Commands::InstallAgent { name, apply, write } => {
-            install_agent(&name, apply || write)?;
-        }
+        Commands::AgentPlugins { cmd } => match cmd {
+            AgentPluginsCmd::Install { name } => agent_plugins_install(&name)?,
+            AgentPluginsCmd::Uninstall { name } => agent_plugins_uninstall(&name)?,
+        },
         Commands::Status { vault } => {
             let (_cfg, state) = build_state(cli.config.as_deref(), vault.as_deref())?;
             let st = state.status().await.map_err(anyhow::Error::msg)?;
@@ -414,24 +423,8 @@ fn mcp_snippet() -> String {
     .into()
 }
 
-fn opencode_mcp_snippet() -> String {
-    r#"{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "servers": {
-      "hippo": {
-        "type": "local",
-        "command": ["hippo", "mcp-bridge", "--url", "http://127.0.0.1:8765"]
-      }
-    }
-  }
-}
-"#
-    .into()
-}
-
 fn codex_mcp_snippet() -> String {
-    r#"# Add to ~/.codex/config.toml (or .codex/config.toml in a trusted project)
+    r#"# User-wide Codex MCP (~/.codex/config.toml)
 
 [mcp_servers.hippo]
 command = "hippo"
@@ -445,7 +438,7 @@ fn print_mcp_instructions(url: &str) {
         r#"hippo MCP bridge
 ================
 1. Start the server:  hippo serve
-2. Point your agent at this bridge, e.g. .cursor/mcp.json:
+2. Point your agent at this bridge, e.g. ~/.cursor/mcp.json:
 
 {}
 
@@ -457,20 +450,167 @@ Or POST JSON-RPC directly to {}/mcp
     );
 }
 
-fn write_if_missing(path: &std::path::Path, body: &str) -> Result<bool> {
-    if path.exists() {
-        eprintln!(
-            "skip {}: already exists (merge hippo settings manually)",
-            path.display()
-        );
-        return Ok(false);
+fn home_dir() -> Result<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .context("HOME is not set")
+}
+
+fn cursor_user_dir() -> Result<PathBuf> {
+    Ok(home_dir()?.join(".cursor"))
+}
+
+fn opencode_user_dir() -> Result<PathBuf> {
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        return Ok(PathBuf::from(xdg).join("opencode"));
     }
+    Ok(home_dir()?.join(".config").join("opencode"))
+}
+
+fn hippo_mcp_server() -> serde_json::Value {
+    serde_json::json!({
+        "command": "hippo",
+        "args": ["mcp-bridge", "--url", "http://127.0.0.1:8765"]
+    })
+}
+
+fn hippo_opencode_mcp_server() -> serde_json::Value {
+    serde_json::json!({
+        "type": "local",
+        "command": ["hippo", "mcp-bridge", "--url", "http://127.0.0.1:8765"]
+    })
+}
+
+fn hippo_hook_entry(event: &str) -> serde_json::Value {
+    serde_json::json!({
+        "command": format!("hippo hook run --agent cursor --event {event}")
+    })
+}
+
+/// Merge Hippo into a Cursor/Claude/Pi-style `{ "mcpServers": { … } }` file.
+fn merge_mcp_servers_file(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(path, body)?;
-    println!("wrote {}", path.display());
-    Ok(true)
+    let mut root = if path.exists() {
+        let raw = std::fs::read_to_string(path)?;
+        serde_json::from_str::<serde_json::Value>(&raw)
+            .with_context(|| format!("parse {}", path.display()))?
+    } else {
+        serde_json::json!({ "mcpServers": {} })
+    };
+    let servers = root
+        .as_object_mut()
+        .context("config root must be an object")?
+        .entry("mcpServers")
+        .or_insert_with(|| serde_json::json!({}));
+    let map = servers
+        .as_object_mut()
+        .context("mcpServers must be an object")?;
+    if map.contains_key("hippo") {
+        eprintln!("skip {}: hippo MCP already present", path.display());
+        return Ok(());
+    }
+    map.insert("hippo".into(), hippo_mcp_server());
+    std::fs::write(path, serde_json::to_string_pretty(&root)? + "\n")?;
+    println!("merged hippo into {}", path.display());
+    Ok(())
+}
+
+/// Merge Hippo into ~/.config/opencode/opencode.json (`mcp.servers`).
+fn merge_opencode_user_mcp(path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut root = if path.exists() {
+        let raw = std::fs::read_to_string(path)?;
+        serde_json::from_str::<serde_json::Value>(&raw)
+            .with_context(|| format!("parse {}", path.display()))?
+    } else {
+        serde_json::json!({
+            "$schema": "https://opencode.ai/config.json",
+            "mcp": { "servers": {} }
+        })
+    };
+    let obj = root
+        .as_object_mut()
+        .context("opencode.json root must be an object")?;
+    obj.entry("$schema")
+        .or_insert_with(|| serde_json::json!("https://opencode.ai/config.json"));
+    let mcp = obj
+        .entry("mcp")
+        .or_insert_with(|| serde_json::json!({ "servers": {} }));
+    let servers = mcp
+        .as_object_mut()
+        .context("mcp must be an object")?
+        .entry("servers")
+        .or_insert_with(|| serde_json::json!({}));
+    let map = servers
+        .as_object_mut()
+        .context("mcp.servers must be an object")?;
+    if map.contains_key("hippo") {
+        eprintln!("skip {}: hippo MCP already present", path.display());
+        return Ok(());
+    }
+    map.insert("hippo".into(), hippo_opencode_mcp_server());
+    std::fs::write(path, serde_json::to_string_pretty(&root)? + "\n")?;
+    println!("merged hippo into {}", path.display());
+    Ok(())
+}
+
+/// Merge Hippo session hooks into ~/.cursor/hooks.json without dropping others.
+fn merge_cursor_user_hooks(path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut root = if path.exists() {
+        let raw = std::fs::read_to_string(path)?;
+        serde_json::from_str::<serde_json::Value>(&raw)
+            .with_context(|| format!("parse {}", path.display()))?
+    } else {
+        serde_json::json!({ "version": 1, "hooks": {} })
+    };
+    let hooks = root
+        .as_object_mut()
+        .context("hooks.json root must be an object")?
+        .entry("hooks")
+        .or_insert_with(|| serde_json::json!({}));
+    let hooks_map = hooks.as_object_mut().context("hooks must be an object")?;
+
+    let mut changed = false;
+    for (key, event) in [
+        ("sessionStart", "session-start"),
+        ("sessionEnd", "session-end"),
+    ] {
+        let list = hooks_map
+            .entry(key.to_string())
+            .or_insert_with(|| serde_json::json!([]));
+        let arr = list
+            .as_array_mut()
+            .with_context(|| format!("hooks.{key} must be an array"))?;
+        let already = arr.iter().any(|entry| {
+            entry
+                .get("command")
+                .and_then(|c| c.as_str())
+                .is_some_and(|c| c.contains("hippo hook"))
+        });
+        if already {
+            eprintln!("skip {}: hippo {key} hook already present", path.display());
+            continue;
+        }
+        arr.push(hippo_hook_entry(event));
+        changed = true;
+    }
+    if changed {
+        if !root.as_object().is_some_and(|o| o.contains_key("version")) {
+            root.as_object_mut()
+                .unwrap()
+                .insert("version".into(), serde_json::json!(1));
+        }
+        std::fs::write(path, serde_json::to_string_pretty(&root)? + "\n")?;
+        println!("merged hippo hooks into {}", path.display());
+    }
+    Ok(())
 }
 
 fn copy_file(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
@@ -544,183 +684,304 @@ fn omp_agent_dir() -> PathBuf {
     home.join(".omp").join("agent")
 }
 
-fn install_agent(name: &str, apply: bool) -> Result<()> {
-    let key = name.to_ascii_lowercase();
-    match key.as_str() {
-        "claude-code" | "claude" => {
-            println!(
-                r#"# Hippo × Claude Code
+const SUPPORTED_AGENTS: &[&str] = &["claude-code", "cursor", "codex", "pi", "omp", "opencode"];
 
-claude plugin marketplace add d-a-n/hippo
-claude plugin install hippo@hippo
-
-Requires: hippo on PATH + `hippo serve` (default http://127.0.0.1:8765).
-Plugin sources: plugins/claude-code/
-"#
-            );
-            if apply {
-                eprintln!("note: Claude Code installs via its marketplace; --apply is a no-op.");
-            }
-        }
-        "cursor" | "grok" | "grok-code" | "grok-build" => {
-            println!(
-                r#"# Hippo × Grok Build / Cursor
-
-Marketplace: add github.com/d-a-n/hippo (.cursor-plugin/marketplace.json), install `hippo`.
-
-Or write project MCP/hooks with:
-  hippo install-agent cursor --apply
-"#
-            );
-            if apply {
-                let dir = PathBuf::from(".cursor");
-                std::fs::create_dir_all(&dir)?;
-                write_if_missing(&dir.join("mcp.json"), &mcp_snippet())?;
-                let hooks_path = dir.join("hooks.json");
-                let plugin_hooks = plugin_root("cursor").join("hooks/hooks.json");
-                let body = if plugin_hooks.exists() {
-                    std::fs::read_to_string(&plugin_hooks)?
-                } else {
-                    r#"{
-  "version": 1,
-  "hooks": {
-    "sessionStart": [{ "command": "hippo hook run --agent cursor --event session-start" }],
-    "sessionEnd": [{ "command": "hippo hook run --agent cursor --event session-end" }]
-  }
+fn normalize_agent_name(name: &str) -> Result<&'static str> {
+    match name.to_ascii_lowercase().as_str() {
+        "all" => Ok("all"),
+        "claude-code" | "claude" => Ok("claude-code"),
+        "cursor" | "grok" | "grok-code" | "grok-build" => Ok("cursor"),
+        "codex" => Ok("codex"),
+        "pi" => Ok("pi"),
+        "omp" | "oh-my-pi" | "ohmypi" => Ok("omp"),
+        "opencode" | "omi" => Ok("opencode"),
+        other => bail!(
+            "unknown agent '{other}' (try: {}|all)",
+            SUPPORTED_AGENTS.join("|")
+        ),
+    }
 }
-"#
-                    .into()
-                };
-                write_if_missing(&hooks_path, &body)?;
-            } else {
-                print!("{}", mcp_snippet());
-            }
+
+fn agent_plugins_install(name: &str) -> Result<()> {
+    let key = normalize_agent_name(name)?;
+    if key == "all" {
+        for agent in SUPPORTED_AGENTS {
+            println!("=== install {agent} ===");
+            agent_plugins_install(agent)?;
+        }
+        return Ok(());
+    }
+    match key {
+        "claude-code" => {
+            println!("# Hippo × Claude Code → ~/.claude.json");
+            merge_mcp_servers_file(&home_dir()?.join(".claude.json"))?;
+            println!("tip: claude plugin marketplace add d-a-n/hippo && claude plugin install hippo@hippo");
+        }
+        "cursor" => {
+            println!("# Hippo × Cursor / Grok Build → ~/.cursor");
+            let dir = cursor_user_dir()?;
+            merge_mcp_servers_file(&dir.join("mcp.json"))?;
+            merge_cursor_user_hooks(&dir.join("hooks.json"))?;
         }
         "codex" => {
-            println!(
-                r#"# Hippo × Codex
-
-codex plugin marketplace add d-a-n/hippo
-codex plugin add hippo@hippo
-
-Then open Codex, run /hooks, and trust the Hippo hooks.
-
-Or merge MCP into ~/.codex/config.toml:
-  hippo install-agent codex --apply
-"#
-            );
-            if apply {
-                let home = std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| PathBuf::from("."));
-                let cfg = home.join(".codex").join("config.toml");
-                if cfg.exists() {
-                    let existing = std::fs::read_to_string(&cfg)?;
-                    if existing.contains("[mcp_servers.hippo]") {
-                        eprintln!("skip {}: hippo MCP already present", cfg.display());
-                    } else {
-                        let mut out = existing;
-                        if !out.ends_with('\n') {
-                            out.push('\n');
-                        }
-                        out.push('\n');
-                        out.push_str(&codex_mcp_snippet());
-                        std::fs::write(&cfg, out)?;
-                        println!("updated {}", cfg.display());
-                    }
+            println!("# Hippo × Codex → ~/.codex/config.toml");
+            let cfg = home_dir()?.join(".codex").join("config.toml");
+            if cfg.exists() {
+                let existing = std::fs::read_to_string(&cfg)?;
+                if existing.contains("[mcp_servers.hippo]") {
+                    eprintln!("skip {}: hippo MCP already present", cfg.display());
                 } else {
-                    write_if_missing(&cfg, &codex_mcp_snippet())?;
+                    let mut out = existing;
+                    if !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    out.push('\n');
+                    out.push_str(&codex_mcp_snippet());
+                    std::fs::write(&cfg, out)?;
+                    println!("updated {}", cfg.display());
                 }
             } else {
-                print!("{}", codex_mcp_snippet());
+                if let Some(parent) = cfg.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&cfg, codex_mcp_snippet())?;
+                println!("wrote {}", cfg.display());
             }
+            println!(
+                "tip: codex plugin marketplace add d-a-n/hippo && codex plugin add hippo@hippo"
+            );
         }
         "pi" => {
-            println!(
-                r#"# Hippo × Pi
-
-hippo install-agent pi --apply
-
-Copies extension + MCP + skills into ~/.pi/agent/ (or $PI_CODING_AGENT_DIR).
-"#
-            );
-            if apply {
-                let root = plugin_root("pi");
-                let agent = pi_agent_dir();
-                copy_file(
-                    &root.join("extensions/hippo.ts"),
-                    &agent.join("extensions/hippo.ts"),
-                )?;
-                write_if_missing(&agent.join("mcp.json"), &mcp_snippet())?;
-                copy_dir_files(&root.join("skills"), &agent.join("skills"))?;
+            println!("# Hippo × Pi → ~/.pi/agent");
+            let root = plugin_root("pi");
+            let agent = pi_agent_dir();
+            copy_file(
+                &root.join("extensions/hippo.ts"),
+                &agent.join("extensions/hippo.ts"),
+            )?;
+            merge_mcp_servers_file(&agent.join("mcp.json"))?;
+            copy_dir_files(&root.join("skills"), &agent.join("skills"))?;
+        }
+        "omp" => {
+            println!("# Hippo × OMP → ~/.omp/agent");
+            let root = plugin_root("omp");
+            let agent = omp_agent_dir();
+            copy_file(
+                &root.join("extensions/hippo.ts"),
+                &agent.join("extensions/hippo.ts"),
+            )?;
+            merge_mcp_servers_file(&agent.join("mcp.json"))?;
+            copy_dir_files(&root.join("skills"), &agent.join("skills"))?;
+        }
+        "opencode" => {
+            println!("# Hippo × OpenCode → ~/.config/opencode");
+            let dir = opencode_user_dir()?;
+            merge_opencode_user_mcp(&dir.join("opencode.json"))?;
+            let root = plugin_root("opencode");
+            let plugin_dst = dir.join("plugins").join("hippo");
+            if plugin_dst.exists() {
+                eprintln!("skip {}: already exists", plugin_dst.display());
+            } else if root.is_dir() {
+                copy_dir_files(&root, &plugin_dst)?;
+                println!("wrote {}", plugin_dst.display());
             } else {
-                print!("{}", mcp_snippet());
+                eprintln!(
+                    "warning: plugin sources not found at {}; wrote MCP config only",
+                    root.display()
+                );
             }
         }
-        "omp" | "oh-my-pi" | "ohmypi" => {
-            println!(
-                r#"# Hippo × Oh My Pi (OMP)
-
-omp plugin marketplace add d-a-n/hippo
-omp plugin install hippo@hippo
-
-Or:
-  hippo install-agent omp --apply
-  omp plugin install ./plugins/omp
-"#
-            );
-            if apply {
-                let root = plugin_root("omp");
-                let agent = omp_agent_dir();
-                copy_file(
-                    &root.join("extensions/hippo.ts"),
-                    &agent.join("extensions/hippo.ts"),
-                )?;
-                write_if_missing(&agent.join("mcp.json"), &mcp_snippet())?;
-                copy_dir_files(&root.join("skills"), &agent.join("skills"))?;
-            } else {
-                print!("{}", mcp_snippet());
-            }
-        }
-        "opencode" | "omi" => {
-            println!(
-                r#"# Hippo × OpenCode
-
-hippo install-agent opencode --apply
-
-Writes .opencode/opencode.json (MCP) and copies the plugin under .opencode/plugins/hippo.
-Or: opencode plugin add /path/to/hippo/plugins/opencode
-"#
-            );
-            if apply {
-                let root = plugin_root("opencode");
-                write_if_missing(Path::new("opencode.json"), &opencode_mcp_snippet())?;
-                let plugin_dst = PathBuf::from(".opencode/plugins/hippo");
-                if plugin_dst.exists() {
-                    eprintln!("skip {}: already exists", plugin_dst.display());
-                } else if root.is_dir() {
-                    copy_dir_files(&root, &plugin_dst)?;
-                    // Ensure opencode discovers the local plugin.
-                    let local = PathBuf::from(".opencode/opencode.json");
-                    let body = r#"{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": ["./plugins/hippo"]
+        _ => unreachable!(),
+    }
+    Ok(())
 }
-"#;
-                    write_if_missing(&local, body)?;
-                } else {
-                    eprintln!(
-                        "warning: plugin sources not found at {}; wrote MCP snippet only",
-                        root.display()
-                    );
-                }
+
+fn agent_plugins_uninstall(name: &str) -> Result<()> {
+    let key = normalize_agent_name(name)?;
+    if key == "all" {
+        for agent in SUPPORTED_AGENTS {
+            println!("=== uninstall {agent} ===");
+            agent_plugins_uninstall(agent)?;
+        }
+        return Ok(());
+    }
+    match key {
+        "claude-code" => {
+            remove_mcp_servers_key(&home_dir()?.join(".claude.json"))?;
+        }
+        "cursor" => {
+            let dir = cursor_user_dir()?;
+            remove_mcp_servers_key(&dir.join("mcp.json"))?;
+            remove_cursor_user_hooks(&dir.join("hooks.json"))?;
+        }
+        "codex" => {
+            remove_codex_hippo_mcp(&home_dir()?.join(".codex").join("config.toml"))?;
+        }
+        "pi" => {
+            let agent = pi_agent_dir();
+            remove_path_if_exists(&agent.join("extensions/hippo.ts"))?;
+            remove_mcp_servers_key(&agent.join("mcp.json"))?;
+            remove_hippo_skills(&agent.join("skills"))?;
+        }
+        "omp" => {
+            let agent = omp_agent_dir();
+            remove_path_if_exists(&agent.join("extensions/hippo.ts"))?;
+            remove_mcp_servers_key(&agent.join("mcp.json"))?;
+            remove_hippo_skills(&agent.join("skills"))?;
+        }
+        "opencode" => {
+            let dir = opencode_user_dir()?;
+            remove_opencode_hippo_mcp(&dir.join("opencode.json"))?;
+            remove_path_if_exists(&dir.join("plugins").join("hippo"))?;
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
+fn remove_path_if_exists(path: &Path) -> Result<()> {
+    if !path.exists() {
+        eprintln!("skip {}: not present", path.display());
+        return Ok(());
+    }
+    if path.is_dir() {
+        std::fs::remove_dir_all(path)?;
+    } else {
+        std::fs::remove_file(path)?;
+    }
+    println!("removed {}", path.display());
+    Ok(())
+}
+
+fn remove_mcp_servers_key(path: &Path) -> Result<()> {
+    if !path.exists() {
+        eprintln!("skip {}: not present", path.display());
+        return Ok(());
+    }
+    let mut root: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)
+        .with_context(|| format!("parse {}", path.display()))?;
+    let Some(map) = root.get_mut("mcpServers").and_then(|v| v.as_object_mut()) else {
+        eprintln!("skip {}: no mcpServers", path.display());
+        return Ok(());
+    };
+    if map.remove("hippo").is_none() {
+        eprintln!("skip {}: hippo MCP not present", path.display());
+        return Ok(());
+    }
+    std::fs::write(path, serde_json::to_string_pretty(&root)? + "\n")?;
+    println!("removed hippo from {}", path.display());
+    Ok(())
+}
+
+fn remove_cursor_user_hooks(path: &Path) -> Result<()> {
+    if !path.exists() {
+        eprintln!("skip {}: not present", path.display());
+        return Ok(());
+    }
+    let mut root: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)
+        .with_context(|| format!("parse {}", path.display()))?;
+    let Some(hooks) = root.get_mut("hooks").and_then(|v| v.as_object_mut()) else {
+        eprintln!("skip {}: no hooks", path.display());
+        return Ok(());
+    };
+    let mut changed = false;
+    for key in ["sessionStart", "sessionEnd"] {
+        let Some(list) = hooks.get_mut(key).and_then(|v| v.as_array_mut()) else {
+            continue;
+        };
+        let before = list.len();
+        list.retain(|entry| {
+            !entry
+                .get("command")
+                .and_then(|c| c.as_str())
+                .is_some_and(|c| c.contains("hippo hook"))
+        });
+        if list.len() != before {
+            changed = true;
+        }
+        if list.is_empty() {
+            hooks.remove(key);
+        }
+    }
+    if !changed {
+        eprintln!("skip {}: no hippo hooks", path.display());
+        return Ok(());
+    }
+    std::fs::write(path, serde_json::to_string_pretty(&root)? + "\n")?;
+    println!("removed hippo hooks from {}", path.display());
+    Ok(())
+}
+
+fn remove_codex_hippo_mcp(path: &Path) -> Result<()> {
+    if !path.exists() {
+        eprintln!("skip {}: not present", path.display());
+        return Ok(());
+    }
+    let existing = std::fs::read_to_string(path)?;
+    if !existing.contains("[mcp_servers.hippo]") {
+        eprintln!("skip {}: hippo MCP not present", path.display());
+        return Ok(());
+    }
+    let mut out = String::new();
+    let mut skipping = false;
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        if trimmed == "[mcp_servers.hippo]" {
+            skipping = true;
+            continue;
+        }
+        if skipping {
+            if trimmed.starts_with('[') {
+                skipping = false;
             } else {
-                print!("{}", opencode_mcp_snippet());
+                continue;
             }
         }
-        other => bail!(
-            "unknown agent '{other}' (try: claude-code, cursor, grok, codex, pi, omp, opencode)"
-        ),
+        out.push_str(line);
+        out.push('\n');
+    }
+    std::fs::write(path, out)?;
+    println!("removed hippo from {}", path.display());
+    Ok(())
+}
+
+fn remove_opencode_hippo_mcp(path: &Path) -> Result<()> {
+    if !path.exists() {
+        eprintln!("skip {}: not present", path.display());
+        return Ok(());
+    }
+    let mut root: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)
+        .with_context(|| format!("parse {}", path.display()))?;
+    let Some(map) = root
+        .pointer_mut("/mcp/servers")
+        .and_then(|v| v.as_object_mut())
+    else {
+        eprintln!("skip {}: no mcp.servers", path.display());
+        return Ok(());
+    };
+    if map.remove("hippo").is_none() {
+        eprintln!("skip {}: hippo MCP not present", path.display());
+        return Ok(());
+    }
+    std::fs::write(path, serde_json::to_string_pretty(&root)? + "\n")?;
+    println!("removed hippo from {}", path.display());
+    Ok(())
+}
+
+fn remove_hippo_skills(skills_dir: &Path) -> Result<()> {
+    for name in ["hippo-record", "hippo-retrieval", "status"] {
+        let path = skills_dir.join(name);
+        // Only remove status if it looks like ours (Hippo status skill).
+        if name == "status" && path.is_dir() {
+            let skill = path.join("SKILL.md");
+            if skill.exists() {
+                let body = std::fs::read_to_string(&skill).unwrap_or_default();
+                if !body.to_ascii_lowercase().contains("hippo") {
+                    continue;
+                }
+            }
+        }
+        remove_path_if_exists(&path)?;
     }
     Ok(())
 }

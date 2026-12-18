@@ -9,7 +9,7 @@ Long-term agent memory for the [Pi](https://docs.pi.dev) coding agent.
 ## Install
 
 ```bash
-hippo install-agent pi --apply
+hippo agent-plugins install pi
 ```
 
 This copies the extension into `~/.pi/agent/extensions/hippo.ts` (or

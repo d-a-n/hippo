@@ -80,7 +80,7 @@ curl -s -X POST http://127.0.0.1:8765/api/v1/memories \
 
 ## Wire an agent
 
-Install a marketplace plugin or run `hippo install-agent <name> --apply`. Plugins talk to the daemon on `127.0.0.1:8765` (already running after `brew install`, or start it with `hippo serve`). See [Integration](guides/integration.md) and the [plugins README](https://github.com/d-a-n/hippo/blob/main/plugins/README.md).
+Install a marketplace plugin or run `hippo agent-plugins install <name>`. Plugins talk to the daemon on `127.0.0.1:8765` (already running after `brew install`, or start it with `hippo serve`). See [Integration](guides/integration.md) and the [plugins README](https://github.com/d-a-n/hippo/blob/main/plugins/README.md).
 
 ## Where the vault lives
 

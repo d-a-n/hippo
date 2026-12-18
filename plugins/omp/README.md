@@ -13,10 +13,10 @@ omp plugin marketplace add d-a-n/hippo
 omp plugin install hippo@hippo
 ```
 
-Or:
+Or user-wide into `~/.omp/agent` (extension + MCP + skills):
 
 ```bash
-hippo install-agent omp --apply
+hippo agent-plugins install omp
 # or link a checkout:
 omp plugin install ./plugins/omp
 ```

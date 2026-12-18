@@ -5,12 +5,12 @@ Marketplace / installable plugins that wire coding agents to a local
 
 | Directory | Harness | Install |
 | --- | --- | --- |
-| `claude-code/` | Claude Code | `claude plugin marketplace add d-a-n/hippo` → `claude plugin install hippo@hippo` |
-| `cursor/` | Grok Build / Cursor | Add this repo as a Cursor marketplace, or `hippo install-agent cursor --apply` |
-| `codex/` | OpenAI Codex | `codex plugin marketplace add d-a-n/hippo` → `codex plugin add hippo@hippo` (trust hooks in `/hooks`) |
-| `pi/` | Pi | `hippo install-agent pi --apply` |
-| `omp/` | Oh My Pi (OMP) | `omp plugin marketplace add d-a-n/hippo` → `omp plugin install hippo@hippo` |
-| `opencode/` | OpenCode | `hippo install-agent opencode --apply` |
+| `claude-code/` | Claude Code | `hippo agent-plugins install claude-code` (`~/.claude.json`) + marketplace for hooks/skills |
+| `cursor/` | Grok Build / Cursor | `hippo agent-plugins install cursor` (`~/.cursor`) or marketplace |
+| `codex/` | OpenAI Codex | `hippo agent-plugins install codex` (`~/.codex`) or marketplace (trust hooks) |
+| `pi/` | Pi | `hippo agent-plugins install pi` (`~/.pi/agent`) |
+| `omp/` | Oh My Pi (OMP) | `hippo agent-plugins install omp` (`~/.omp/agent`) or marketplace |
+| `opencode/` | OpenCode | `hippo agent-plugins install opencode` (`~/.config/opencode`) |
 
 Catalogs at the repo root:
 
