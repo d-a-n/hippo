@@ -1035,6 +1035,43 @@
         ]
       }
     },
+    "/api/v1/import/documents": {
+      "post": {
+        "operationId": "import_documents",
+        "summary": "Import documents from another project",
+        "description": "Upsert notes the caller has already mapped onto Hippo labels. Identity is scope plus external_id. Episodes append; memories revise when the body changes. `dry_run` writes nothing.",
+        "tags": [
+          "write"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentImportReport"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportDocumentsBody"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/scopes": {
       "get": {
         "operationId": "get_scope",
@@ -3533,6 +3570,155 @@
           }
         },
         "description": "Result of an import. A second run of the same notes increments `skipped`.",
+        "type": "object"
+      },
+      "ImportDocument": {
+        "description": "One note from a foreign project. The caller maps that project's kinds onto Hippo labels.",
+        "type": "object",
+        "properties": {
+          "scope": {
+            "description": "Scope path where the note lands.",
+            "type": "string"
+          },
+          "label": {
+            "description": "Hippo label: `Episode`, `Decision`, `Architecture`, `Gotcha`, `Standard`, `Fact`, or `Concept`.",
+            "type": "string"
+          },
+          "external_id": {
+            "description": "Stable id inside the scope. Episodes upsert on this key; memories use it as the slug.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Human-readable title.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "body": {
+            "description": "Primary body. Episodes may leave this empty when `segments` are set.",
+            "type": "string",
+            "default": ""
+          },
+          "summary": {
+            "description": "Optional short summary.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "tags": {
+            "description": "Filterable tags.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "sensitivity": {
+            "description": "Sensitivity. Omitted values use the scope default.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Sensitivity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "audience": {
+            "description": "Identities party to this note when it is private or restricted.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "pinned": {
+            "description": "Pin so retrieval boosts this memory.",
+            "type": "boolean",
+            "default": false
+          },
+          "recorded_at": {
+            "description": "When the note was recorded at the source.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "default": null
+          },
+          "segments": {
+            "description": "Episode segments. Ignored for non-episode labels.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/SegmentInput"
+            },
+            "default": []
+          }
+        },
+        "required": [
+          "scope",
+          "label",
+          "external_id"
+        ]
+      },
+      "ImportDocumentsBody": {
+        "properties": {
+          "source": {
+            "description": "Provenance string stored on each note. Hippo does not interpret it.",
+            "type": "string"
+          },
+          "dry_run": {
+            "description": "Count what would change and write nothing.",
+            "type": "boolean",
+            "default": false
+          },
+          "documents": {
+            "description": "Documents to upsert.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ImportDocument"
+            }
+          }
+        },
+        "required": [
+          "source",
+          "documents"
+        ],
+        "description": "Import notes from a foreign project. The caller maps that project's kinds onto Hippo labels.",
+        "type": "object"
+      },
+      "DocumentImportReport": {
+        "required": [
+          "created",
+          "updated",
+          "skipped"
+        ],
+        "properties": {
+          "created": {
+            "description": "Notes written for the first time.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "updated": {
+            "description": "Notes whose content changed.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "skipped": {
+            "description": "Notes already stored with the same content.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "description": "Result of a document batch. A second post of the same bodies increments `skipped`.",
         "type": "object"
       },
       "ScopeQuery": {

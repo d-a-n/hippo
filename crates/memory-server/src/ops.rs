@@ -592,6 +592,23 @@ impl AppState {
             .await
     }
 
+    pub async fn import_documents(
+        &self,
+        source: String,
+        documents: Vec<memory_core::ImportDocument>,
+        dry_run: bool,
+    ) -> Result<memory_core::DocumentImportReport> {
+        guard(Capability::Admin)?;
+        let redaction = self.coordinator.config().redaction.clone();
+        let replica = self.coordinator.config().server.replica.clone();
+        self.blocking(move |v| {
+            MemoryRepository::import_documents(
+                v, &source, &documents, dry_run, &redaction, &replica,
+            )
+        })
+        .await
+    }
+
     pub async fn read_scope(&self, scope: String) -> Result<ScopeInfo> {
         let access = guard(Capability::Read)?;
         access.constrain_scopes(std::slice::from_ref(&scope), false)?;

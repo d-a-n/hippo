@@ -56,13 +56,22 @@ impl MemoryRepository {
         crate::feed::import_notes(vault, notes, dry_run)
     }
 
-    pub fn import_ai_memory_dir(
+    pub fn import_documents(
         vault: &Vault,
-        dir: &std::path::Path,
-        workspace: &str,
+        source: &str,
+        documents: &[memory_core::ImportDocument],
         dry_run: bool,
-    ) -> Result<memory_core::ImportReport> {
-        crate::feed::import_ai_memory_dir(vault, dir, workspace, dry_run)
+        redaction: &memory_core::RedactionConfig,
+        replica: &str,
+    ) -> Result<memory_core::DocumentImportReport> {
+        let mut claimed = std::collections::BTreeSet::new();
+        for doc in documents {
+            let scope = memory_core::normalize_scope(&doc.scope)?;
+            if claimed.insert(scope.clone()) {
+                crate::feed::claim_scope(vault, &scope, replica)?;
+            }
+        }
+        crate::mutate::import_documents(vault, source, documents, dry_run, redaction)
     }
 
     pub fn replica_cursor(vault: &Vault, source: &str) -> Result<u64> {

@@ -5,14 +5,14 @@
 
 use crate::api::{
     ArchitectureQuery, ChangePage, ChangeParams, CypherBody, EpisodeLookup, ExportPage,
-    ExportParams, FeedbackBody, GetNodeQuery, HealthResponse, ImportBody, LinkBody, LintQuery,
-    LintReport, MergeBody, NeighborPage, NeighborQuery, ProjectLimitQuery, PurgeBody,
-    ReadyResponse, ScopeQuery, SessionStartBody, SyncBody, TimelineParams,
+    ExportParams, FeedbackBody, GetNodeQuery, HealthResponse, ImportBody, ImportDocumentsBody,
+    LinkBody, LintQuery, LintReport, MergeBody, NeighborPage, NeighborQuery, ProjectLimitQuery,
+    PurgeBody, ReadyResponse, ScopeQuery, SessionStartBody, SyncBody, TimelineParams,
 };
 use memory_core::{
-    DreamReport, DreamRequest, EpisodeInput, EpisodeRecord, EpisodeWriteResult, ImportReport,
-    MemoryWrite, RecallHit, RecallQuery, RecallResponse, RecordedMemory, ScopeInfo, ScopeUpdate,
-    SessionBrief, StatusResponse, TimelineItem,
+    DocumentImportReport, DreamReport, DreamRequest, EpisodeInput, EpisodeRecord,
+    EpisodeWriteResult, ImportReport, MemoryWrite, RecallHit, RecallQuery, RecallResponse,
+    RecordedMemory, ScopeInfo, ScopeUpdate, SessionBrief, StatusResponse, TimelineItem,
 };
 use schemars::{schema_for, JsonSchema};
 use serde_json::{json, Map, Value};
@@ -89,7 +89,7 @@ pub fn operations() -> &'static [Operation] {
     &OPS
 }
 
-static OPS: [Operation; 31] = [
+static OPS: [Operation; 32] = [
     Operation {
         id: "healthz",
         method: Method::Get,
@@ -397,6 +397,20 @@ static OPS: [Operation; 31] = [
         request_name: "ImportBody",
         response_schema: Some(schema_value::<ImportReport>),
         response_name: Some("ImportReport"),
+    },
+    Operation {
+        id: "import_documents",
+        method: Method::Post,
+        path: "/api/v1/import/documents",
+        summary: "Import documents from another project",
+        description: "Upsert notes the caller has already mapped onto Hippo labels. Identity is scope plus external_id. Episodes append; memories revise when the body changes. `dry_run` writes nothing.",
+        mcp_tool: None,
+        param_location: ParamLocation::Body,
+        tag: "write",
+        request_schema: schema_value::<ImportDocumentsBody>,
+        request_name: "ImportDocumentsBody",
+        response_schema: Some(schema_value::<DocumentImportReport>),
+        response_name: Some("DocumentImportReport"),
     },
     Operation {
         id: "get_scope",

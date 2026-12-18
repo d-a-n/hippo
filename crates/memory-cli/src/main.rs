@@ -5,7 +5,8 @@ mod log;
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use memory_core::{
-    Config, DreamRequest, EpisodeInput, EpisodeSource, ExportedNote, ImportReport, SegmentInput,
+    Config, DreamRequest, EpisodeInput, EpisodeSource, ExportedNote, ImportDocument, ImportReport,
+    SegmentInput,
 };
 use memory_eval::{default_baseline_path, default_cases_path, run_offline};
 use memory_llm::LlmClient;
@@ -121,7 +122,7 @@ pub(crate) enum Commands {
         #[arg(long)]
         vault: Option<PathBuf>,
     },
-    /// Import notes or an ai-memory workspace
+    /// Import Hippo notes or a document batch from another project
     Import {
         #[command(subcommand)]
         cmd: ImportCmd,
@@ -199,25 +200,20 @@ pub(crate) enum TokenCmd {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum ImportCmd {
-    /// Import an ai-memory markdown tree or HTTP export
-    AiMemory {
-        /// Directory of pages, or an http(s) URL
-        #[arg(long)]
-        url: String,
-        /// Bearer token file for an HTTP export
-        #[arg(long)]
-        token_file: Option<PathBuf>,
-        /// Workspace mapped to the scope prefix
-        #[arg(long)]
-        workspace: String,
+    /// Import an NDJSON file of exported Hippo notes
+    Notes {
+        path: PathBuf,
         #[arg(long)]
         dry_run: bool,
         #[arg(long)]
         vault: Option<PathBuf>,
     },
-    /// Import an NDJSON file of exported notes
-    Notes {
+    /// Import an NDJSON file of documents already mapped onto Hippo labels
+    Documents {
         path: PathBuf,
+        /// Provenance string stored on each note
+        #[arg(long)]
+        source: String,
         #[arg(long)]
         dry_run: bool,
         #[arg(long)]
@@ -448,33 +444,26 @@ async fn main() -> Result<()> {
                     .map_err(anyhow::Error::msg)?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
-            ImportCmd::AiMemory {
-                url,
-                token_file,
-                workspace,
+            ImportCmd::Documents {
+                path,
+                source,
                 dry_run,
                 vault,
             } => {
                 let cfg = load_config(cli.config.as_deref(), vault.as_deref())?;
                 ensure_vault(&cfg.vault.path)?;
                 let vault = Vault::open(&cfg).map_err(anyhow::Error::msg)?;
-                let report = if url.starts_with("http://") || url.starts_with("https://") {
-                    let token = token_file
-                        .map(std::fs::read_to_string)
-                        .transpose()?
-                        .map(|text| text.trim().to_string());
-                    let notes = fetch_ai_memory(&url, token.as_deref(), &workspace).await?;
-                    MemoryRepository::import_notes(&vault, &notes, dry_run)
-                        .map_err(anyhow::Error::msg)?
-                } else {
-                    MemoryRepository::import_ai_memory_dir(
-                        &vault,
-                        Path::new(&url),
-                        &workspace,
-                        dry_run,
-                    )
-                    .map_err(anyhow::Error::msg)?
-                };
+                let text = std::fs::read_to_string(&path)?;
+                let documents = parse_document_ndjson(&text)?;
+                let report = MemoryRepository::import_documents(
+                    &vault,
+                    &source,
+                    &documents,
+                    dry_run,
+                    &cfg.redaction,
+                    &cfg.server.replica,
+                )
+                .map_err(anyhow::Error::msg)?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
         },
@@ -711,121 +700,16 @@ fn parse_ndjson(text: &str) -> Result<Vec<ExportedNote>> {
     Ok(notes)
 }
 
-async fn fetch_ai_memory(
-    url: &str,
-    token: Option<&str>,
-    workspace: &str,
-) -> Result<Vec<ExportedNote>> {
-    let endpoint = format!(
-        "{}/api/pages?workspace={workspace}",
-        url.trim_end_matches('/')
-    );
-    let client = reqwest::Client::new();
-    let mut req = client.get(endpoint);
-    if let Some(token) = token {
-        req = req.bearer_auth(token);
+fn parse_document_ndjson(text: &str) -> Result<Vec<ImportDocument>> {
+    let mut documents = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        documents.push(serde_json::from_str(line)?);
     }
-    let body: serde_json::Value = req.send().await?.error_for_status()?.json().await?;
-    let pages = body
-        .get("pages")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let mut notes = Vec::new();
-    for page in pages {
-        let kind = page.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-        let tier = page.get("tier").and_then(|v| v.as_str()).unwrap_or("");
-        let path = page.get("path").and_then(|v| v.as_str()).unwrap_or("");
-        let label = ai_label(kind, tier, path);
-        let Some(label) = label else { continue };
-        let slug = path
-            .rsplit('/')
-            .next()
-            .unwrap_or(path)
-            .trim_end_matches(".md");
-        let slug = memory_core::slugify(slug);
-        let project = page.get("project").and_then(|v| v.as_str()).unwrap_or("");
-        let scope = if project.is_empty() {
-            workspace.to_string()
-        } else {
-            format!("{workspace}/{}", memory_core::slugify(project))
-        };
-        let body = page
-            .get("body")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let body = if label == "Episode" {
-            memory_core::render_transcript(&[memory_core::StoredSegment {
-                key: slug.clone(),
-                at: None,
-                author: None,
-                text: body,
-            }])
-        } else {
-            body
-        };
-        notes.push(ExportedNote {
-            op: "upsert".into(),
-            cursor: 0,
-            id: memory_core::public_id(&scope, label, &slug, None),
-            revision: page.get("version").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
-            scope,
-            label: label.into(),
-            slug,
-            title: page
-                .get("title")
-                .and_then(|v| v.as_str())
-                .map(str::to_string),
-            body,
-            summary: None,
-            sensitivity: page
-                .get("sensitivity")
-                .and_then(|v| v.as_str())
-                .map(str::to_string),
-            audience: Vec::new(),
-            tags: page
-                .get("tags")
-                .and_then(|v| v.as_array())
-                .map(|tags| {
-                    tags.iter()
-                        .filter_map(|t| t.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            pinned: page
-                .get("pinned")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            source: Some("ai-memory".into()),
-            external_id: (label == "Episode").then(|| path.to_string()),
-            project: (!project.is_empty()).then(|| project.to_string()),
-            recorded_at: page
-                .get("recorded_at")
-                .and_then(|v| v.as_str())
-                .map(str::to_string),
-            closed_at: None,
-            owner: None,
-            default_sensitivity: None,
-        });
-    }
-    Ok(notes)
-}
-
-fn ai_label(kind: &str, tier: &str, path: &str) -> Option<&'static str> {
-    if kind == "decision" || path.contains("decisions/") {
-        Some("Decision")
-    } else if kind == "gotcha" || path.contains("gotchas/") {
-        Some("Gotcha")
-    } else if kind == "fact" || path.contains("facts/") {
-        Some("Fact")
-    } else if kind == "concept" || path.contains("concepts/") {
-        Some("Concept")
-    } else if tier == "episodic" || path.contains("threads/") {
-        Some("Episode")
-    } else {
-        None
-    }
+    Ok(documents)
 }
 
 async fn replicate(

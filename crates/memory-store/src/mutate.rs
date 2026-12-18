@@ -7,9 +7,9 @@ use chrono::Utc;
 use memory_core::{
     apply_segments, archived_key, content_hash, inherit_trust, open_key, parse_public_id,
     parse_transcript, public_id, redact_owned, resolve_scope, scope_key, slugify, DerivedFrom,
-    EpisodeInput, EpisodeMode, EpisodeRecord, EpisodeSegment, EpisodeWriteResult, Error,
-    MemoryStatus, MemoryWrite, NodeLabel, NodeRef, RecordedMemory, RedactionConfig, Result,
-    Sensitivity,
+    DocumentImportReport, EpisodeInput, EpisodeMode, EpisodeRecord, EpisodeSegment, EpisodeSource,
+    EpisodeWriteResult, Error, ImportDocument, MemoryStatus, MemoryWrite, NodeLabel, NodeRef,
+    RecordedMemory, RedactionConfig, Result, Sensitivity,
 };
 use relate::Value;
 use std::collections::BTreeMap;
@@ -1274,4 +1274,269 @@ fn pascal_label(label: &str) -> String {
         Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
         None => String::new(),
     }
+}
+
+/// Import notes from a foreign project. The caller maps kinds onto Hippo labels.
+/// Identity is `(scope, external_id)`. Episodes upsert; memories revise on content change.
+/// Callers that set `server.replica` should claim each document scope first.
+pub fn import_documents(
+    vault: &Vault,
+    source: &str,
+    documents: &[ImportDocument],
+    dry_run: bool,
+    redaction: &RedactionConfig,
+) -> Result<DocumentImportReport> {
+    let source = source.trim();
+    if source.is_empty() {
+        return Err(Error::Validation("source must not be empty".into()));
+    }
+    let mut report = DocumentImportReport::default();
+    for doc in documents {
+        let label = NodeLabel::parse(&doc.label).ok_or_else(|| {
+            Error::Validation(
+                "label must be Episode, Decision, Architecture, Gotcha, Standard, Fact, or Concept"
+                    .into(),
+            )
+        })?;
+        if doc.external_id.trim().is_empty() {
+            return Err(Error::Validation("external_id must not be empty".into()));
+        }
+        match label {
+            NodeLabel::Episode => {
+                classify_outcome(
+                    &mut report,
+                    import_episode_doc(vault, source, doc, dry_run, redaction)?,
+                )?;
+            }
+            NodeLabel::Decision
+            | NodeLabel::Architecture
+            | NodeLabel::Gotcha
+            | NodeLabel::Standard
+            | NodeLabel::Fact
+            | NodeLabel::Concept => {
+                classify_outcome(
+                    &mut report,
+                    import_memory_doc(vault, source, label, doc, dry_run, redaction)?,
+                )?;
+            }
+            other => {
+                return Err(Error::Validation(format!(
+                    "document import does not accept label {}",
+                    other.as_str()
+                )));
+            }
+        }
+    }
+    Ok(report)
+}
+
+#[derive(Clone, Copy)]
+enum DocOutcome {
+    Created,
+    Updated,
+    Skipped,
+}
+
+fn classify_outcome(report: &mut DocumentImportReport, outcome: DocOutcome) -> Result<()> {
+    match outcome {
+        DocOutcome::Created => report.created += 1,
+        DocOutcome::Updated => report.updated += 1,
+        DocOutcome::Skipped => report.skipped += 1,
+    }
+    Ok(())
+}
+
+fn import_episode_doc(
+    vault: &Vault,
+    source: &str,
+    doc: &ImportDocument,
+    dry_run: bool,
+    redaction: &RedactionConfig,
+) -> Result<DocOutcome> {
+    let scope = memory_core::normalize_scope(&doc.scope)?;
+    let external = doc.external_id.trim().to_string();
+    let qualified = format!("{scope}::{external}");
+    let existing = find_episode(vault, &scope, &external, &qualified)?;
+    let ep = EpisodeInput {
+        idempotency_key: external.clone(),
+        external_id: Some(external),
+        scope: Some(scope.clone()),
+        source: EpisodeSource::parse(source),
+        body: doc.body.clone(),
+        summary: doc.summary.clone(),
+        agent: None,
+        channel: None,
+        thread_ts: None,
+        permalink: None,
+        source_ref: None,
+        segments: doc.segments.clone(),
+        mode: EpisodeMode::Append,
+        author: None,
+        project: None,
+        mentions: vec![],
+        topics: doc.tags.clone(),
+        started_at: doc.recorded_at,
+        ended_at: None,
+        extract_now: false,
+        sensitivity: doc.sensitivity,
+        audience: doc.audience.clone(),
+    };
+    let outcome = episode_dry_outcome(existing.as_ref(), &ep)?;
+    if dry_run || matches!(outcome, DocOutcome::Skipped) {
+        return Ok(outcome);
+    }
+    ingest_episode_with(vault, &ep, redaction)?;
+    Ok(outcome)
+}
+
+fn episode_dry_outcome(existing: Option<&StoredEpisode>, ep: &EpisodeInput) -> Result<DocOutcome> {
+    let Some(existing) = existing else {
+        return Ok(DocOutcome::Created);
+    };
+    let prior_body = existing.body.clone();
+    let (body, stats) = if ep.segments.is_empty() {
+        if ep.mode != EpisodeMode::Replace {
+            (prior_body, memory_core::SegmentStats::default())
+        } else {
+            (ep.body.clone(), memory_core::SegmentStats::default())
+        }
+    } else {
+        apply_segments(&prior_body, &ep.segments, ep.mode)?
+    };
+    let summary = ep.summary.clone().or_else(|| existing.summary.clone());
+    let sensitivity = ep.sensitivity.unwrap_or(existing.sensitivity);
+    let audience = if ep.audience.is_empty() {
+        existing.audience.clone()
+    } else {
+        ep.audience.clone()
+    };
+    let changed = existing.body != body
+        || existing.summary != summary
+        || existing.sensitivity != sensitivity
+        || existing.audience != audience
+        || stats.added > 0
+        || stats.updated > 0;
+    Ok(if changed {
+        DocOutcome::Updated
+    } else {
+        DocOutcome::Skipped
+    })
+}
+
+fn import_memory_doc(
+    vault: &Vault,
+    source: &str,
+    label: NodeLabel,
+    doc: &ImportDocument,
+    dry_run: bool,
+    redaction: &RedactionConfig,
+) -> Result<DocOutcome> {
+    let scope = memory_core::normalize_scope(&doc.scope)?;
+    let slug = slugify(&doc.external_id);
+    if slug.is_empty() || slug == "untitled" {
+        return Err(Error::Validation("external_id must not be empty".into()));
+    }
+    let open = find_open(vault, label, &scope, &slug)?;
+    let mem = MemoryWrite {
+        label,
+        name: doc.external_id.clone(),
+        title: doc.title.clone(),
+        body: doc.body.clone(),
+        sections: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        project: None,
+        topics: vec![],
+        decided_by: vec![],
+        from_episode: None,
+        supersedes: None,
+        supersede_reason: None,
+        slot: None,
+        pinned: doc.pinned,
+        status: None,
+        valid_from: doc.recorded_at,
+        expires_at: None,
+        embedding: None,
+        scope: Some(scope.clone()),
+        expected_revision: None,
+        create_only: false,
+        append_sections: BTreeMap::new(),
+        tags: doc.tags.clone(),
+        derived_from: None,
+        sensitivity: doc.sensitivity,
+        audience: doc.audience.clone(),
+    };
+    let sensitivity = mem
+        .sensitivity
+        .unwrap_or_else(|| scope_sensitivity(vault, &scope));
+    let title = mem.title.clone().unwrap_or_default();
+    let tags: Vec<String> = mem
+        .tags
+        .iter()
+        .map(|t| slugify(t))
+        .filter(|t| t != "untitled")
+        .collect();
+    let pinned = mem.pinned || mem.label == NodeLabel::Standard;
+    let hash = belief_hash(
+        &title,
+        &mem.body,
+        &BTreeMap::new(),
+        &tags,
+        pinned,
+        "",
+        &mem.body,
+        sensitivity,
+        &mem.audience,
+    );
+    let outcome = match &open {
+        None => DocOutcome::Created,
+        Some(open) if !open.content_hash.is_empty() && open.content_hash == hash => {
+            DocOutcome::Skipped
+        }
+        Some(_) => DocOutcome::Updated,
+    };
+    if dry_run {
+        return Ok(outcome);
+    }
+    if matches!(outcome, DocOutcome::Skipped) {
+        if let Some(open) = &open {
+            stamp_provenance(
+                vault,
+                label.as_str(),
+                &open.storage_name,
+                source,
+                &doc.external_id,
+            )?;
+        }
+        return Ok(outcome);
+    }
+    let written = write_memory_with(vault, &mem, redaction)?;
+    stamp_provenance(
+        vault,
+        label.as_str(),
+        &written.storage_name,
+        source,
+        &doc.external_id,
+    )?;
+    Ok(outcome)
+}
+
+fn stamp_provenance(
+    vault: &Vault,
+    label: &str,
+    storage: &str,
+    source: &str,
+    external_id: &str,
+) -> Result<()> {
+    let mut conn = vault.connect()?;
+    let mut params = BTreeMap::new();
+    params.insert("name".into(), str_val(storage));
+    params.insert("source".into(), str_val(source));
+    params.insert("externalKey".into(), str_val(external_id));
+    let q = format!(
+        "MATCH (n:{label} {{name: $name}}) \
+         SET n.source = $source, n.externalKey = $externalKey \
+         RETURN n.name"
+    );
+    conn.query_with_params(&q, params).map_err(map_err)?;
+    Ok(())
 }

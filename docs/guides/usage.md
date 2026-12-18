@@ -119,6 +119,16 @@ scope = "code/github-com/acme/api"
 
 Without that file, session hooks derive `code/<host>/<owner>/<repo>` from `origin`.
 
+## Import from another project
+
+Map that project's pages onto Hippo labels first, then post one NDJSON line per document:
+
+```bash
+hippo import documents pages.ndjson --source eve
+```
+
+Each line needs `scope`, `label`, `external_id`, and a `body` (or `segments` for an episode). Hippo upserts episodes on `(scope, external_id)` and revises memories when the body changes. `hippo import notes` and `POST /api/v1/import` stay the Hippo-to-Hippo change feed.
+
 ## Container
 
 The repo `Dockerfile` builds the `hippo` binary and serves on `0.0.0.0:8765`. A non-loopback bind needs a token:

@@ -36,17 +36,17 @@ impl NodeLabel {
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "Person" => Some(Self::Person),
-            "Project" => Some(Self::Project),
-            "Topic" => Some(Self::Topic),
-            "Decision" => Some(Self::Decision),
-            "Architecture" => Some(Self::Architecture),
-            "Gotcha" => Some(Self::Gotcha),
-            "Standard" => Some(Self::Standard),
-            "Fact" => Some(Self::Fact),
-            "Episode" => Some(Self::Episode),
-            "Concept" => Some(Self::Concept),
+        match s.trim() {
+            "Person" | "person" => Some(Self::Person),
+            "Project" | "project" => Some(Self::Project),
+            "Topic" | "topic" => Some(Self::Topic),
+            "Decision" | "decision" => Some(Self::Decision),
+            "Architecture" | "architecture" => Some(Self::Architecture),
+            "Gotcha" | "gotcha" => Some(Self::Gotcha),
+            "Standard" | "standard" => Some(Self::Standard),
+            "Fact" | "fact" => Some(Self::Fact),
+            "Episode" | "episode" => Some(Self::Episode),
+            "Concept" | "concept" => Some(Self::Concept),
             _ => None,
         }
     }
@@ -890,6 +890,55 @@ pub struct ImportReport {
     pub closed: u32,
     /// Deletes recorded as tombstones.
     pub deleted: u32,
+}
+
+/// One note from a foreign project. The caller maps that project's kinds onto Hippo labels.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ImportDocument {
+    /// Scope path where the note lands.
+    pub scope: String,
+    /// Hippo label: `Episode`, `Decision`, `Architecture`, `Gotcha`, `Standard`, `Fact`, or `Concept`.
+    pub label: String,
+    /// Stable id inside the scope. Episodes upsert on this key; memories use it as the slug.
+    pub external_id: String,
+    /// Human-readable title.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Primary body. Episodes may leave this empty when `segments` are set.
+    #[serde(default)]
+    pub body: String,
+    /// Optional short summary.
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// Filterable tags.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Sensitivity. Omitted values use the scope default.
+    #[serde(default)]
+    pub sensitivity: Option<Sensitivity>,
+    /// Identities party to this note when it is private or restricted.
+    #[serde(default)]
+    pub audience: Vec<String>,
+    /// Pin so retrieval boosts this memory.
+    #[serde(default)]
+    pub pinned: bool,
+    /// When the note was recorded at the source.
+    #[serde(default)]
+    pub recorded_at: Option<DateTime<Utc>>,
+    /// Episode segments. Ignored for non-episode labels.
+    #[serde(default)]
+    pub segments: Vec<SegmentInput>,
+}
+
+/// Result of a document batch. A second post of the same bodies increments `skipped`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct DocumentImportReport {
+    /// Notes written for the first time.
+    pub created: u32,
+    /// Notes whose content changed.
+    pub updated: u32,
+    /// Notes already stored with the same content.
+    pub skipped: u32,
 }
 
 /// Scope note metadata.

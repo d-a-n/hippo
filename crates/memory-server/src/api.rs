@@ -43,6 +43,18 @@ pub struct ImportBody {
     pub notes: Vec<memory_core::ExportedNote>,
 }
 
+/// Import notes from a foreign project. The caller maps that project's kinds onto Hippo labels.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ImportDocumentsBody {
+    /// Provenance string stored on each note. Hippo does not interpret it.
+    pub source: String,
+    /// Count what would change and write nothing.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Documents to upsert.
+    pub documents: Vec<memory_core::ImportDocument>,
+}
+
 /// Scope lookup. The path may contain slashes, so it is a query parameter.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ScopeQuery {

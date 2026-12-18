@@ -67,7 +67,7 @@ Each write takes the next `changeSeq` from a vault meta note and copies it onto 
 
 `server.replica` is this vault's id. A scope's `owner` is the replica allowed to write it. A different replica gets `not_owner`. An empty owner, or an empty replica id, leaves local writes open. `hippo replicate --from <url> --scopes 'slack/*'` pulls the remote export and applies it. Git sync remains the backup path for a single vault.
 
-`hippo import ai-memory --url <dir-or-http> --workspace slack` maps `workspace/project` to a scope, `threads/` to one-segment episodes, and decision, gotcha, and fact pages to those labels. Concept pages land on `concept`. An HTTP source is `GET {url}/api/pages?workspace=` with a bearer from `--token-file`.
+Another project imports through `POST /api/v1/import/documents` or `hippo import documents`. The caller maps its own kinds onto Hippo labels and posts `scope`, `label`, `external_id`, and a body. Hippo does not learn that project's folder names. Episodes upsert on `(scope, external_id)`. Memories use the external id as the slug and write a new revision when the body changes. The batch `source` string is stored on each note as provenance.
 
 ## Labels
 
@@ -78,7 +78,7 @@ Common memory labels:
 - `gotcha` — symptom, root cause, fix
 - `standard` — team conventions that must be followed
 - `fact` — durable facts that are not decisions
-- `concept` — a named idea, including pages imported from ai-memory
+- `concept` — a named idea, including pages imported from another project
 
 Supporting labels (`person`, `project`, `topic`, `episode`) organize the graph. `Chunk` notes are derived from episode segments by `hippo reindex`. The `Chunk/` folder is gitignored. Recall of new segment text uses full-text search on the episode body.
 

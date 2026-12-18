@@ -26,8 +26,8 @@ This document contains the help content for the `hippo` command-line program.
 * [`hippo replicate`↴](#hippo-replicate)
 * [`hippo export`↴](#hippo-export)
 * [`hippo import`↴](#hippo-import)
-* [`hippo import ai-memory`↴](#hippo-import-ai-memory)
 * [`hippo import notes`↴](#hippo-import-notes)
+* [`hippo import documents`↴](#hippo-import-documents)
 * [`hippo token`↴](#hippo-token)
 * [`hippo token create`↴](#hippo-token-create)
 * [`hippo purge`↴](#hippo-purge)
@@ -58,7 +58,7 @@ Hippo — long-term agent memory on RelateDB
 * `eval` — Offline eval / regression gate
 * `replicate` — Pull a remote change feed into this vault
 * `export` — Export notes as NDJSON
-* `import` — Import notes or an ai-memory workspace
+* `import` — Import Hippo notes or a document batch from another project
 * `token` — Create a hashed capability token
 * `purge` — Delete a note and leave a body-less tombstone. Git history is left intact
 * `reindex` — Rebuild derived chunk notes from episode segments
@@ -326,36 +326,20 @@ Export notes as NDJSON
 
 ## `hippo import`
 
-Import notes or an ai-memory workspace
+Import Hippo notes or a document batch from another project
 
 **Usage:** `hippo import <COMMAND>`
 
 ###### **Subcommands:**
 
-* `ai-memory` — Import an ai-memory markdown tree or HTTP export
-* `notes` — Import an NDJSON file of exported notes
-
-
-
-## `hippo import ai-memory`
-
-Import an ai-memory markdown tree or HTTP export
-
-**Usage:** `hippo import ai-memory [OPTIONS] --url <URL> --workspace <WORKSPACE>`
-
-###### **Options:**
-
-* `--url <URL>` — Directory of pages, or an http(s) URL
-* `--token-file <TOKEN_FILE>` — Bearer token file for an HTTP export
-* `--workspace <WORKSPACE>` — Workspace mapped to the scope prefix
-* `--dry-run`
-* `--vault <VAULT>`
+* `notes` — Import an NDJSON file of exported Hippo notes
+* `documents` — Import an NDJSON file of documents already mapped onto Hippo labels
 
 
 
 ## `hippo import notes`
 
-Import an NDJSON file of exported notes
+Import an NDJSON file of exported Hippo notes
 
 **Usage:** `hippo import notes [OPTIONS] <PATH>`
 
@@ -365,6 +349,24 @@ Import an NDJSON file of exported notes
 
 ###### **Options:**
 
+* `--dry-run`
+* `--vault <VAULT>`
+
+
+
+## `hippo import documents`
+
+Import an NDJSON file of documents already mapped onto Hippo labels
+
+**Usage:** `hippo import documents [OPTIONS] --source <SOURCE> <PATH>`
+
+###### **Arguments:**
+
+* `<PATH>`
+
+###### **Options:**
+
+* `--source <SOURCE>` — Provenance string stored on each note
 * `--dry-run`
 * `--vault <VAULT>`
 

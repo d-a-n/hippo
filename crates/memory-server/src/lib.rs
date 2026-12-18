@@ -8,9 +8,9 @@ pub mod ops;
 
 use api::{
     ChangePage, ChangeParams, CypherBody, EpisodeLookup, ExportPage, ExportParams, FeedbackBody,
-    GetNodeQuery, ImportBody, LinkBody, LintQuery, LintReport, MergeBody, NeighborPage,
-    NeighborQuery, ProjectLimitQuery, PurgeBody, ScopeQuery, SessionStartBody, SyncBody,
-    TimelineParams,
+    GetNodeQuery, ImportBody, ImportDocumentsBody, LinkBody, LintQuery, LintReport, MergeBody,
+    NeighborPage, NeighborQuery, ProjectLimitQuery, PurgeBody, ScopeQuery, SessionStartBody,
+    SyncBody, TimelineParams,
 };
 use axum::{
     extract::{Path, Query, Request, State},
@@ -21,9 +21,9 @@ use axum::{
     Json, Router,
 };
 use memory_core::{
-    host_allowed, DreamReport, DreamRequest, EpisodeInput, EpisodeRecord, EpisodeWriteResult,
-    Error, ImportReport, MemoryWrite, NodeLabel, RecallQuery, RecordedMemory, Result, ScopeInfo,
-    ScopeUpdate, TimelineQuery,
+    host_allowed, DocumentImportReport, DreamReport, DreamRequest, EpisodeInput, EpisodeRecord,
+    EpisodeWriteResult, Error, ImportReport, MemoryWrite, NodeLabel, RecallQuery, RecordedMemory,
+    Result, ScopeInfo, ScopeUpdate, TimelineQuery,
 };
 use memory_dream::{ActivityClock, DreamCancel, DreamEngine};
 use memory_llm::LlmClient;
@@ -187,6 +187,16 @@ async fn post_import(
     Json(body): Json<ImportBody>,
 ) -> ApiResult<ImportReport> {
     Ok(Json(s.import_notes(body.notes, body.dry_run).await?))
+}
+
+async fn post_import_documents(
+    State(s): State<AppState>,
+    Json(body): Json<ImportDocumentsBody>,
+) -> ApiResult<DocumentImportReport> {
+    Ok(Json(
+        s.import_documents(body.source, body.documents, body.dry_run)
+            .await?,
+    ))
 }
 
 async fn get_neighbors(
@@ -502,6 +512,7 @@ pub fn router(state: AppState) -> Router {
         .route("/changes", get(get_changes))
         .route("/export", get(get_export))
         .route("/import", post(post_import))
+        .route("/import/documents", post(post_import_documents))
         .route("/scopes", get(get_scope).post(post_scope))
         .route("/neighbors", get(get_neighbors))
         .route("/feedback", post(post_feedback))

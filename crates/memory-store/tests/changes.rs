@@ -1,8 +1,9 @@
-//! Change feed, import idempotency, scope ownership, and the ai-memory importer.
+//! Change feed, import idempotency, scope ownership, and document batch import.
 
 use memory_core::{
-    Config, EpisodeInput, EpisodeSource, Error, ExportedNote, MemoryWrite, NodeLabel, RecallQuery,
-    RetrievalConfig, ScopeUpdate, Sensitivity, VaultConfig,
+    Config, EpisodeInput, EpisodeSource, Error, ExportedNote, ImportDocument, MemoryWrite,
+    NodeLabel, RecallQuery, RedactionConfig, RetrievalConfig, ScopeUpdate, Sensitivity,
+    VaultConfig,
 };
 use memory_store::{init_vault, MemoryRepository, Vault};
 use std::collections::BTreeMap;
@@ -179,51 +180,88 @@ fn deletes_stay_on_the_feed_as_tombstones() {
 }
 
 #[test]
-fn ai_memory_pages_become_episodes_decisions_and_concepts() {
-    let src = tempfile::tempdir().unwrap();
-    std::fs::create_dir(src.path().join("threads")).unwrap();
-    std::fs::create_dir(src.path().join("decisions")).unwrap();
-    std::fs::create_dir(src.path().join("concepts")).unwrap();
-    std::fs::write(
-        src.path().join("threads/standup.md"),
-        "---\ntier: episodic\nproject: acme\n---\nlast reply mentions the deploy window\n",
-    )
-    .unwrap();
-    std::fs::write(
-        src.path().join("decisions/retry-policy.md"),
-        "---\nkind: decision\nproject: acme\ntitle: Retry policy\n---\nalpha retry policy from ai-memory\n",
-    )
-    .unwrap();
-    std::fs::write(
-        src.path().join("concepts/deploy-window.md"),
-        "---\nkind: concept\nproject: acme\n---\nthe friday deploy window concept\n",
-    )
-    .unwrap();
-
+fn a_document_batch_upserts_and_revises() {
     let dir = tempfile::tempdir().unwrap();
     let vault = open_vault(dir.path());
-    let report =
-        MemoryRepository::import_ai_memory_dir(&vault, src.path(), "slack", false).unwrap();
-    assert!(report.created >= 3, "{report:?}");
-
-    let episode = MemoryRepository::read_episode(
+    let documents = vec![
+        ImportDocument {
+            scope: "slack/acme".into(),
+            label: "Episode".into(),
+            external_id: "threads/standup".into(),
+            title: None,
+            body: "last reply mentions the deploy window".into(),
+            summary: None,
+            tags: vec![],
+            sensitivity: None,
+            audience: vec![],
+            pinned: false,
+            recorded_at: None,
+            segments: vec![],
+        },
+        ImportDocument {
+            scope: "slack/acme".into(),
+            label: "Decision".into(),
+            external_id: "retry-policy".into(),
+            title: Some("Retry policy".into()),
+            body: "alpha retry policy from another vault".into(),
+            summary: None,
+            tags: vec![],
+            sensitivity: None,
+            audience: vec![],
+            pinned: false,
+            recorded_at: None,
+            segments: vec![],
+        },
+    ];
+    let first = MemoryRepository::import_documents(
         &vault,
-        None,
-        Some("slack/acme"),
-        Some("threads/standup.md"),
+        "foreign",
+        &documents,
+        false,
+        &RedactionConfig::default(),
+        "",
     )
     .unwrap();
-    assert!(episode.body.contains("deploy window"));
+    assert_eq!(first.created, 2, "{first:?}");
+    assert_eq!(first.updated, 0);
+    assert_eq!(first.skipped, 0);
 
+    let second = MemoryRepository::import_documents(
+        &vault,
+        "foreign",
+        &documents,
+        false,
+        &RedactionConfig::default(),
+        "",
+    )
+    .unwrap();
+    assert_eq!(second.created, 0, "{second:?}");
+    assert_eq!(second.updated, 0, "{second:?}");
+    assert_eq!(second.skipped, 2, "{second:?}");
+
+    let mut changed = documents[1].clone();
+    changed.body = "beta retry policy after a revision".into();
+    let third = MemoryRepository::import_documents(
+        &vault,
+        "foreign",
+        &[documents[0].clone(), changed],
+        false,
+        &RedactionConfig::default(),
+        "",
+    )
+    .unwrap();
+    assert_eq!(third.created, 0, "{third:?}");
+    assert_eq!(third.updated, 1, "{third:?}");
+    assert_eq!(third.skipped, 1, "{third:?}");
+
+    let episode =
+        MemoryRepository::read_episode(&vault, None, Some("slack/acme"), Some("threads/standup"))
+            .unwrap();
+    assert!(episode.body.contains("deploy window"));
     let decisions = bodies(&vault, "retry policy", NodeLabel::Decision);
     assert!(
-        decisions.iter().any(|body| body.contains("ai-memory")),
+        decisions.iter().any(|body| body.contains("beta retry")),
         "{decisions:?}"
-    );
-    let concepts = bodies(&vault, "deploy window concept", NodeLabel::Concept);
-    assert!(
-        concepts.iter().any(|body| body.contains("friday")),
-        "{concepts:?}"
     );
 }
 
