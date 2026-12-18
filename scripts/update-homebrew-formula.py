@@ -72,17 +72,17 @@ def ruby_platform_block(os_name: str, arch: str, url: str, sha: str, source: boo
     return "\n".join(lines)
 
 
-# Kept in sync with Formula/hippo.rb. post_install is sandboxed, so the marker
-# is consumed later by caveats/at_exit in the unsandboxed brew process.
+# Kept in sync with Formula/hippo.rb. post_install_steps is sandboxed, so the
+# marker is consumed later by caveats/at_exit in the unsandboxed brew process.
 SERVICE_BLOCK = """
-  # post_install runs inside Homebrew's sandbox, which cannot write to $HOME
-  # or talk to launchd/systemd. Leave a marker; caveats (and at_exit, for quiet
-  # installs) start the service from the unsandboxed brew process.
+  # post_install_steps runs inside Homebrew's sandbox, which cannot write to
+  # $HOME or talk to launchd/systemd. Leave a marker; caveats (and at_exit, for
+  # quiet installs) start the service from the unsandboxed brew process.
+  # Homebrew freezes the formula class, so this file is the only once-token.
   SERVICE_START_MARKER = HOMEBREW_PREFIX/"var/hippo/pending-service-start"
 
-  def post_install
-    (var/"hippo").mkpath
-    SERVICE_START_MARKER.write("")
+  post_install_steps do
+    touch "hippo/pending-service-start", base: :var
   end
 
   service do
@@ -111,13 +111,12 @@ SERVICE_BLOCK = """
   end
 
   def self.start_background_service
-    return false if @service_start_attempted
-
     marker = SERVICE_START_MARKER
     return false unless marker.file?
     return false if service_start_sandboxed?
 
-    @service_start_attempted = true
+    # Claim it before doing work so caveats and at_exit don't both start the
+    # service. A class instance variable cannot record this: the class is frozen.
     marker.unlink
 
     vault = File.join(Dir.home, ".hippo", "vault")
