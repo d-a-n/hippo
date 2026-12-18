@@ -32,7 +32,19 @@ mkdir -p ~/.hippo
 cp hippo.example.toml ~/.hippo/hippo.toml
 ```
 
-Pass `--config /path/to/hippo.toml` or `HIPPO_CONFIG` to use another file. Common env overrides: `HIPPO_VAULT`, `HIPPO_BIND`, `HIPPO_AUTH_TOKEN`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`. See [Configuration](../reference/config.md).
+Pass `--config /path/to/hippo.toml` or `HIPPO_CONFIG` to use another file. Common env overrides: `HIPPO_VAULT`, `HIPPO_BIND`, `HIPPO_AUTH_TOKEN`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `HIPPO_VERBOSE`. See [Configuration](../reference/config.md).
+
+## Verbose logs
+
+To verify that Hippo and its LLM / vault / git calls are working, turn on verbose logging:
+
+```toml
+# in ~/.hippo/hippo.toml
+[log]
+verbose = true
+```
+
+Or set `HIPPO_VERBOSE=1`. Debug logs go to stderr and to `~/.hippo/logs/hippo.YYYY-MM-DD` (daily rotation, last 7 days kept). `RUST_LOG` still overrides the filter when set.
 
 ## Record and recall
 

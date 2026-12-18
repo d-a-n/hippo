@@ -11,6 +11,7 @@ use memory_store::{MemoryRepository, Vault};
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 impl AppState {
     /// Run a blocking vault operation off the async runtime.
@@ -26,16 +27,22 @@ impl AppState {
     }
 
     pub async fn status(&self) -> Result<StatusResponse> {
+        let started = Instant::now();
         let counts = self.blocking(MemoryRepository::node_counts).await?;
         let cfg = self.coordinator.config();
-        Ok(StatusResponse {
+        let resp = StatusResponse {
             version: env!("CARGO_PKG_VERSION").to_string(),
             vault_path: cfg.vault.path.display().to_string(),
             node_counts: counts,
             llm_configured: self.llm.chat_configured(),
             embedder_configured: self.llm.embed_configured(),
             dream_enabled: cfg.dream.enabled,
-        })
+        };
+        tracing::debug!(
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "op status ok"
+        );
+        Ok(resp)
     }
 
     /// Best-effort embedding; never fails the caller.
@@ -53,6 +60,7 @@ impl AppState {
     }
 
     pub async fn ingest_episode(&self, ep: EpisodeInput) -> Result<String> {
+        let started = Instant::now();
         self.touch();
         if ep.body.trim().is_empty() {
             return Err(Error::Validation("episode body must not be empty".into()));
@@ -74,10 +82,17 @@ impl AppState {
                 .blocking(move |v| MemoryRepository::set_embedding(v, NodeLabel::Episode, &n, &emb))
                 .await;
         }
+        tracing::debug!(
+            episode = %name,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "op ingest_episode ok"
+        );
         Ok(name)
     }
 
     pub async fn write_memory(&self, mut mem: MemoryWrite) -> Result<String> {
+        let started = Instant::now();
+        let label = mem.label;
         self.touch();
         if mem.name.trim().is_empty() {
             return Err(Error::Validation("name must not be empty".into()));
@@ -86,11 +101,20 @@ impl AppState {
             let text = format!("{} {}", mem.title.clone().unwrap_or_default(), mem.body);
             mem.embedding = self.try_embed(&text).await;
         }
-        self.blocking(move |v| MemoryRepository::write_memory(v, &mem))
-            .await
+        let name = self
+            .blocking(move |v| MemoryRepository::write_memory(v, &mem))
+            .await?;
+        tracing::debug!(
+            %label,
+            %name,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "op write_memory ok"
+        );
+        Ok(name)
     }
 
     pub async fn recall(&self, q: RecallQuery) -> Result<RecallResponse> {
+        let started = Instant::now();
         self.touch();
         if q.query.trim().is_empty() {
             return Err(Error::Validation("query must not be empty".into()));
@@ -130,6 +154,12 @@ impl AppState {
                 Err(e) => tracing::warn!(error = %e, "answer synthesis failed"),
             }
         }
+        tracing::debug!(
+            hits = resp.hits.len(),
+            answered = resp.answer.is_some(),
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "op recall ok"
+        );
         Ok(resp)
     }
 
@@ -139,31 +169,67 @@ impl AppState {
         project: Option<String>,
         limit: usize,
     ) -> Result<Vec<RecallHit>> {
+        let started = Instant::now();
         self.touch();
         let limit = limit.clamp(1, 200);
-        self.blocking(move |v| MemoryRepository::list_by_label(v, label, project.as_deref(), limit))
-            .await
+        let hits = self
+            .blocking(move |v| MemoryRepository::list_by_label(v, label, project.as_deref(), limit))
+            .await?;
+        tracing::debug!(
+            %label,
+            hits = hits.len(),
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "op list_label ok"
+        );
+        Ok(hits)
     }
 
     pub async fn timeline(&self, q: TimelineQuery) -> Result<Vec<TimelineItem>> {
+        let started = Instant::now();
         self.touch();
-        self.blocking(move |v| MemoryRepository::timeline(v, &q))
-            .await
+        let items = self
+            .blocking(move |v| MemoryRepository::timeline(v, &q))
+            .await?;
+        tracing::debug!(
+            items = items.len(),
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "op timeline ok"
+        );
+        Ok(items)
     }
 
     pub async fn architecture(&self, project: String) -> Result<Vec<RecallHit>> {
+        let started = Instant::now();
         self.touch();
-        self.blocking(move |v| MemoryRepository::architecture(v, &project))
-            .await
+        let hits = self
+            .blocking(move |v| MemoryRepository::architecture(v, &project))
+            .await?;
+        tracing::debug!(
+            hits = hits.len(),
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "op architecture ok"
+        );
+        Ok(hits)
     }
 
     pub async fn get_node(&self, label: String, name: String) -> Result<Json> {
+        let started = Instant::now();
         self.touch();
         if NodeLabel::parse(&label).is_none() {
             return Err(Error::Validation(format!("unknown label: {label}")));
         }
-        self.blocking(move |v| MemoryRepository::get_node(v, &label, &name))
-            .await
+        let label_log = label.clone();
+        let name_log = name.clone();
+        let node = self
+            .blocking(move |v| MemoryRepository::get_node(v, &label, &name))
+            .await?;
+        tracing::debug!(
+            label = %label_log,
+            name = %name_log,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "op get_node ok"
+        );
+        Ok(node)
     }
 
     pub async fn cypher_read(
@@ -171,25 +237,50 @@ impl AppState {
         statement: String,
         parameters: serde_json::Map<String, Json>,
     ) -> Result<Json> {
+        let started = Instant::now();
         self.touch();
         let params: BTreeMap<String, relate::Value> = parameters
             .iter()
             .map(|(k, v)| (k.clone(), json_to_value(v)))
             .collect();
-        self.blocking(move |v| MemoryRepository::read_cypher(v, &statement, params))
-            .await
+        let out = self
+            .blocking(move |v| MemoryRepository::read_cypher(v, &statement, params))
+            .await?;
+        tracing::debug!(
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "op cypher_read ok"
+        );
+        Ok(out)
     }
 
     pub async fn dream(&self, req: DreamRequest) -> Result<DreamReport> {
-        self.run_dream(req).await
+        let started = Instant::now();
+        let dry_run = req.dry_run;
+        let report = self.run_dream(req).await?;
+        tracing::debug!(
+            dry_run,
+            distilled = report.episodes_distilled,
+            merges = report.merges,
+            supersessions = report.supersessions,
+            cancelled = report.cancelled,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "op dream ok"
+        );
+        Ok(report)
     }
 
     pub async fn sync(&self, message: Option<String>) -> Result<Json> {
+        let started = Instant::now();
         let c = self.coordinator.clone();
         tokio::task::spawn_blocking(move || c.sync(message.as_deref()))
             .await
             .map_err(|e| Error::Other(format!("sync task failed: {e}")))??;
         let filled = self.backfill_embeddings().await.unwrap_or(0);
+        tracing::debug!(
+            embeddings_backfilled = filled,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "op sync ok"
+        );
         Ok(json!({"ok": true, "embeddings_backfilled": filled}))
     }
 
@@ -223,14 +314,22 @@ impl AppState {
     }
 
     pub async fn session_start(&self, project: Option<String>) -> Result<SessionBrief> {
+        let started = Instant::now();
         self.touch();
         let max = self.coordinator.config().server.session_brief_max_chars;
-        self.blocking(move |v| MemoryRepository::session_brief(v, project.as_deref(), max))
-            .await
+        let brief = self
+            .blocking(move |v| MemoryRepository::session_brief(v, project.as_deref(), max))
+            .await?;
+        tracing::debug!(
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "op session_start ok"
+        );
+        Ok(brief)
     }
 
     /// Accepts a loose JSON object: `idempotency_key` and `source` get defaults.
     pub async fn session_end(&self, mut body: Json) -> Result<Json> {
+        let started = Instant::now();
         let obj = body
             .as_object_mut()
             .ok_or_else(|| Error::Validation("body must be a JSON object".into()))?;
@@ -249,6 +348,11 @@ impl AppState {
         }
         let ep: EpisodeInput = serde_json::from_value(body)?;
         let name = self.ingest_episode(ep).await?;
+        tracing::debug!(
+            episode = %name,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "op session_end ok"
+        );
         Ok(json!({"episode": name}))
     }
 }

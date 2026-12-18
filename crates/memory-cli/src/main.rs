@@ -1,5 +1,7 @@
 //! `hippo` command-line interface.
 
+mod log;
+
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use memory_core::{Config, DreamRequest, EpisodeInput, EpisodeSource};
@@ -146,15 +148,12 @@ pub(crate) enum AgentPluginsCmd {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .with_writer(io::stderr)
-        .init();
-
     let cli = Cli::parse();
+    let verbose = log::resolve_verbose(cli.config.as_deref());
+    let _log_guard = log::init(verbose);
+
+    tracing::debug!(cmd = %cmd_name(&cli.cmd), verbose, "hippo starting");
+
     match cli.cmd {
         Commands::Init { path } => {
             init_vault(&path).map_err(anyhow::Error::msg)?;
@@ -165,6 +164,16 @@ async fn main() -> Result<()> {
             ensure_vault(&cfg.vault.path)?;
             let (cfg, state) = build_state(cli.config.as_deref(), vault.as_deref())?;
             let bind = bind.unwrap_or_else(|| cfg.server.bind.clone());
+            tracing::debug!(
+                %bind,
+                vault = %cfg.vault.path.display(),
+                chat = cfg.llm.chat_configured(),
+                embed = cfg.llm.embed_configured(),
+                dream = cfg.dream.enabled,
+                mcp = cfg.server.mcp_enabled,
+                git = cfg.git.enabled,
+                "hippo serve"
+            );
             memory_server::serve(state, &bind)
                 .await
                 .map_err(anyhow::Error::msg)?;
@@ -289,6 +298,21 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
+fn cmd_name(cmd: &Commands) -> &'static str {
+    match cmd {
+        Commands::Init { .. } => "init",
+        Commands::Serve { .. } => "serve",
+        Commands::McpBridge { .. } => "mcp-bridge",
+        Commands::Hook { .. } => "hook",
+        Commands::Dream { .. } => "dream",
+        Commands::Sync { .. } => "sync",
+        Commands::AgentPlugins { .. } => "agent-plugins",
+        Commands::Status { .. } => "status",
+        Commands::Doctor { .. } => "doctor",
+        Commands::Eval { .. } => "eval",
+    }
+}
+
 fn ensure_vault(path: &Path) -> Result<()> {
     if path.join("relate.yaml").is_file() && path.join("ontology.yaml").is_file() {
         return Ok(());
@@ -394,6 +418,14 @@ fn doctor(config: Option<&std::path::Path>, vault: Option<&std::path::Path>) -> 
             "disabled"
         }
     );
+    if cfg.log.verbose {
+        let dir = memory_core::default_logs_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "~/.hippo/logs".into());
+        println!("verbose log: on ({dir})");
+    } else {
+        println!("verbose log: off");
+    }
     if !ok {
         bail!("doctor found problems");
     }
@@ -1009,6 +1041,7 @@ async fn hook_run(
             let body = serde_json::json!({ "project": project });
             match client.post(&endpoint).json(&body).send().await {
                 Ok(resp) if resp.status().is_success() => {
+                    tracing::debug!(%event, %agent, status = 200u16, "hook request ok");
                     let brief: serde_json::Value =
                         resp.json().await.unwrap_or(serde_json::json!({}));
                     let text = format_brief_text(&brief);
@@ -1028,10 +1061,13 @@ async fn hook_run(
                     }
                 }
                 Ok(resp) => {
-                    eprintln!("hippo hook: session-start HTTP {}", resp.status());
+                    let status = resp.status().as_u16();
+                    tracing::debug!(%event, %agent, status, "hook request failed");
+                    eprintln!("hippo hook: session-start HTTP {status}");
                     println!("{{}}");
                 }
                 Err(e) => {
+                    tracing::debug!(%event, %agent, error = %e, "hook request failed");
                     eprintln!("hippo hook: session-start failed ({e}) — is `hippo serve` running?");
                     let msg = "hippo: daemon unreachable — start with `hippo serve`.";
                     if agent.contains("cursor") || agent.contains("grok") {
@@ -1069,14 +1105,18 @@ async fn hook_run(
             let endpoint = format!("{url}/api/v1/hooks/session-end");
             match client.post(&endpoint).json(&ep).send().await {
                 Ok(resp) if resp.status().is_success() => {
+                    tracing::debug!(%event, %agent, status = 200u16, "hook request ok");
                     let v: serde_json::Value = resp.json().await.unwrap_or(serde_json::json!({}));
                     println!("{v}");
                 }
                 Ok(resp) => {
-                    eprintln!("hippo hook: session-end HTTP {}", resp.status());
+                    let status = resp.status().as_u16();
+                    tracing::debug!(%event, %agent, status, "hook request failed");
+                    eprintln!("hippo hook: session-end HTTP {status}");
                     println!("{{}}");
                 }
                 Err(e) => {
+                    tracing::debug!(%event, %agent, error = %e, "hook request failed");
                     eprintln!("hippo hook: session-end failed ({e})");
                     if let Err(err) = spool_episode(&ep) {
                         eprintln!("hippo hook: spool failed ({err})");
@@ -1086,6 +1126,7 @@ async fn hook_run(
             }
         }
         _ => {
+            tracing::debug!(%event, %agent, "hook ignored");
             println!("{{}}");
         }
     }
@@ -1191,6 +1232,7 @@ async fn mcp_bridge(url: &str) -> Result<()> {
         }
         let body: serde_json::Value =
             serde_json::from_str(line).context("invalid JSON-RPC on stdin")?;
+        let method = body.get("method").and_then(|m| m.as_str()).unwrap_or("");
         let resp = client
             .post(&endpoint)
             .json(&body)
@@ -1199,6 +1241,7 @@ async fn mcp_bridge(url: &str) -> Result<()> {
             .with_context(|| format!("POST {endpoint}"))?;
         let status = resp.status();
         let text = resp.text().await?;
+        tracing::debug!(%method, status = status.as_u16(), "mcp-bridge");
         if !status.is_success() {
             eprintln!("mcp-bridge: upstream {status}: {text}");
         }

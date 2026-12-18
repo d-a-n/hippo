@@ -24,6 +24,9 @@ pub struct Config {
     /// Hybrid retrieval weights.
     #[serde(default)]
     pub retrieval: RetrievalConfig,
+    /// Verbose logging to `~/.hippo/logs` (daily rotation, 7-day retention).
+    #[serde(default)]
+    pub log: LogConfig,
 }
 
 /// Vault location and which frontmatter fields map to markdown body sections.
@@ -298,6 +301,25 @@ impl Default for RetrievalConfig {
     }
 }
 
+/// Verbose debug logging.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct LogConfig {
+    /// When true, write debug logs to `~/.hippo/logs` (daily files, keep 7 days)
+    /// and raise the default filter from `info` to `debug`. Override with `HIPPO_VERBOSE`.
+    /// `RUST_LOG`, when set, still controls the filter.
+    #[serde(default)]
+    pub verbose: bool,
+}
+
+/// Parse a truthy/falsy env override. Returns `None` for unrecognized values.
+pub fn parse_bool_env(raw: &str) -> Option<bool> {
+    match raw {
+        "1" | "true" | "TRUE" | "yes" => Some(true),
+        "0" | "false" | "FALSE" | "no" => Some(false),
+        _ => None,
+    }
+}
+
 impl Config {
     /// Load configuration.
     ///
@@ -365,7 +387,14 @@ impl Config {
             }
         }
         if let Ok(v) = std::env::var("HIPPO_DREAM_ENABLED") {
-            self.dream.enabled = matches!(v.as_str(), "1" | "true" | "TRUE" | "yes");
+            if let Some(b) = parse_bool_env(&v) {
+                self.dream.enabled = b;
+            }
+        }
+        if let Ok(v) = std::env::var("HIPPO_VERBOSE") {
+            if let Some(b) = parse_bool_env(&v) {
+                self.log.verbose = b;
+            }
         }
     }
 
@@ -387,6 +416,13 @@ impl Config {
 /// `None` when no home directory is known (`HOME` / `USERPROFILE` unset).
 pub fn default_config_path() -> Option<PathBuf> {
     home_dir().map(|home| home.join(".hippo").join("hippo.toml"))
+}
+
+/// Default verbose log directory: `~/.hippo/logs`.
+///
+/// `None` when no home directory is known (`HOME` / `USERPROFILE` unset).
+pub fn default_logs_dir() -> Option<PathBuf> {
+    home_dir().map(|home| home.join(".hippo").join("logs"))
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -435,6 +471,7 @@ mod tests {
             default_config_path(),
             Some(home.join(".hippo").join("hippo.toml"))
         );
+        assert_eq!(default_logs_dir(), Some(home.join(".hippo").join("logs")));
     }
 
     #[test]
@@ -462,5 +499,33 @@ mod tests {
             .or_else(|| std::env::var_os("USERPROFILE").filter(|h| !h.is_empty()))
             .expect("HOME or USERPROFILE");
         assert_eq!(cfg.vault.path, PathBuf::from(home).join("hippo-test-vault"));
+    }
+
+    #[test]
+    fn log_verbose_defaults_off() {
+        assert!(!Config::default().log.verbose);
+    }
+
+    #[test]
+    fn log_verbose_loads_from_toml() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("hippo.toml");
+        std::fs::write(&cfg_path, "[log]\nverbose = true\n").unwrap();
+        let cfg = Config::load_with(None, Some(&cfg_path)).unwrap();
+        assert!(cfg.log.verbose);
+    }
+
+    #[test]
+    fn parse_bool_env_truthy_and_falsy() {
+        assert_eq!(parse_bool_env("1"), Some(true));
+        assert_eq!(parse_bool_env("true"), Some(true));
+        assert_eq!(parse_bool_env("TRUE"), Some(true));
+        assert_eq!(parse_bool_env("yes"), Some(true));
+        assert_eq!(parse_bool_env("0"), Some(false));
+        assert_eq!(parse_bool_env("false"), Some(false));
+        assert_eq!(parse_bool_env("FALSE"), Some(false));
+        assert_eq!(parse_bool_env("no"), Some(false));
+        assert_eq!(parse_bool_env("maybe"), None);
+        assert_eq!(parse_bool_env(""), None);
     }
 }

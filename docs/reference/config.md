@@ -270,3 +270,21 @@ Multiplier applied to pinned / authoritative memories.
 - **Type:** `number`
 - **Default:** `1.15`
 
+## `log`
+
+Verbose logging to `~/.hippo/logs` (daily rotation, 7-day retention).
+
+- **Type:** `LogConfig`
+- **Default:** `{"verbose":false}`
+
+Verbose debug logging.
+
+### `verbose`
+
+When true, write debug logs to `~/.hippo/logs` (daily files, keep 7 days)
+and raise the default filter from `info` to `debug`. Override with `HIPPO_VERBOSE`.
+`RUST_LOG`, when set, still controls the filter.
+
+- **Type:** `boolean`
+- **Default:** `false`
+

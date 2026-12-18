@@ -51,7 +51,7 @@ cp hippo.example.toml ~/.hippo/hippo.toml
 # edit LLM keys, auth_token, …
 ```
 
-`--config` / `HIPPO_CONFIG` select another file. Other `HIPPO_*` variables override fields in the file (see [Configuration](reference/config.md)).
+`--config` / `HIPPO_CONFIG` select another file. Other `HIPPO_*` variables override fields in the file (see [Configuration](reference/config.md)). Set `HIPPO_VERBOSE=1` or `[log] verbose = true` to write debug logs to `~/.hippo/logs` (daily files, 7-day retention).
 
 ## First recall
 

@@ -1,7 +1,7 @@
 //! LLM client: OpenAI-compatible chat/embeddings with optional Anthropic chat adapter.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use memory_core::{Error, LlmConfig, Result};
@@ -276,6 +276,18 @@ impl LlmClient {
         key: &str,
         body: &Value,
     ) -> std::result::Result<Value, OpenAiErr> {
+        let started = Instant::now();
+        let host = url_host(url);
+        let op = if url.contains("/embeddings") {
+            "embed"
+        } else {
+            "chat"
+        };
+        let model = if op == "embed" {
+            self.cfg.embed_model.as_str()
+        } else {
+            self.cfg.chat_model.as_str()
+        };
         let resp = self
             .http
             .post(url)
@@ -289,14 +301,34 @@ impl LlmClient {
             .text()
             .await
             .map_err(|e| OpenAiErr::Other(format!("read body: {e}")))?;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
         if !status.is_success() {
+            tracing::debug!(
+                provider = "openai",
+                %op,
+                %model,
+                host,
+                status = status.as_u16(),
+                elapsed_ms,
+                "llm request failed"
+            );
             return Err(OpenAiErr::Status(status.as_u16(), truncate(&text, 500)));
         }
+        tracing::debug!(
+            provider = "openai",
+            %op,
+            %model,
+            host,
+            status = status.as_u16(),
+            elapsed_ms,
+            "llm request ok"
+        );
         serde_json::from_str(&text)
             .map_err(|e| OpenAiErr::Other(format!("invalid JSON response: {e}")))
     }
 
     async fn anthropic_chat(&self, system: &str, user: &str) -> Result<String> {
+        let started = Instant::now();
         let key = self.cfg.anthropic_api_key.as_deref().unwrap_or_default();
         let base = self
             .cfg
@@ -306,6 +338,8 @@ impl LlmClient {
             .trim_end_matches('/');
         let base = base.strip_suffix("/v1").unwrap_or(base);
         let url = format!("{base}/v1/messages");
+        let host = url_host(&url);
+        let model = self.cfg.anthropic_model.as_str();
         let body = json!({
             "model": self.cfg.anthropic_model,
             "max_tokens": 4096,
@@ -326,7 +360,17 @@ impl LlmClient {
             .text()
             .await
             .map_err(|e| Error::Llm(format!("anthropic read body: {e}")))?;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
         if !status.is_success() {
+            tracing::debug!(
+                provider = "anthropic",
+                op = "chat",
+                %model,
+                host,
+                status = status.as_u16(),
+                elapsed_ms,
+                "llm request failed"
+            );
             return Err(Error::Llm(format!(
                 "anthropic HTTP {}: {}",
                 status.as_u16(),
@@ -345,8 +389,26 @@ impl LlmClient {
             })
             .unwrap_or_default();
         if out.is_empty() {
+            tracing::debug!(
+                provider = "anthropic",
+                op = "chat",
+                %model,
+                host,
+                status = status.as_u16(),
+                elapsed_ms,
+                "llm request failed"
+            );
             return Err(Error::Llm("anthropic response had no text content".into()));
         }
+        tracing::debug!(
+            provider = "anthropic",
+            op = "chat",
+            %model,
+            host,
+            status = status.as_u16(),
+            elapsed_ms,
+            "llm request ok"
+        );
         Ok(out)
     }
 }
@@ -374,6 +436,15 @@ fn openai_content(v: &Value) -> Result<String> {
 
 fn truncate(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
+}
+
+/// Host portion of a URL for logs (no path, query, or credentials).
+fn url_host(url: &str) -> &str {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url);
+    rest.split('/').next().unwrap_or(rest)
 }
 
 /// Parse JSON, tolerating code fences and surrounding prose.

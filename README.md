@@ -155,7 +155,7 @@ mkdir -p ~/.hippo
 cp hippo.example.toml ~/.hippo/hippo.toml
 ```
 
-`--config` / `HIPPO_CONFIG` select another file. `HIPPO_*` environment variables override fields in the file. Chat and embeddings use OpenAI-compatible HTTP APIs (optional Anthropic chat adapter).
+`--config` / `HIPPO_CONFIG` select another file. `HIPPO_*` environment variables override fields in the file (including `HIPPO_VERBOSE` for debug logs under `~/.hippo/logs`). Chat and embeddings use OpenAI-compatible HTTP APIs (optional Anthropic chat adapter).
 
 ## Project layout
 

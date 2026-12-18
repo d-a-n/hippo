@@ -26,6 +26,7 @@ impl Vault {
     pub fn open(cfg: &Config) -> Result<Self> {
         let path = cfg.vault.path.clone();
         if !path.exists() {
+            tracing::debug!(path = %path.display(), "vault open failed: missing");
             return Err(Error::NotFound(format!(
                 "vault does not exist at {}; run `hippo init`",
                 path.display()
@@ -42,9 +43,25 @@ impl Vault {
         let path_str = path
             .to_str()
             .ok_or_else(|| Error::Store("vault path is not UTF-8".into()))?;
-        let db = Database::open_with(path_str, opts).map_err(map_err)?;
-        let mut conn = db.connect().map_err(map_err)?;
-        bootstrap_schema(&mut conn, cfg.llm.embed_dimensions)?;
+        let db = match Database::open_with(path_str, opts) {
+            Ok(db) => db,
+            Err(e) => {
+                tracing::debug!(path = %path.display(), error = %e, "vault open failed");
+                return Err(map_err(e));
+            }
+        };
+        let mut conn = match db.connect() {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::debug!(path = %path.display(), error = %e, "vault open failed");
+                return Err(map_err(e));
+            }
+        };
+        if let Err(e) = bootstrap_schema(&mut conn, cfg.llm.embed_dimensions) {
+            tracing::debug!(path = %path.display(), error = %e, "vault open failed");
+            return Err(e);
+        }
+        tracing::debug!(path = %path.display(), "vault open ok");
         Ok(Self {
             path,
             db,

@@ -41,3 +41,8 @@ rrf_constant = 60.0
 vector_weight = 0.7
 fulltext_weight = 0.3
 authority_boost = 1.15
+
+[log]
+# When true (or HIPPO_VERBOSE=1), write debug logs to ~/.hippo/logs
+# (daily files hippo.YYYY-MM-DD, keep 7 days). RUST_LOG still overrides the filter.
+verbose = false
