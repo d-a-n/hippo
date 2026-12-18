@@ -1,0 +1,79 @@
+# CodeRabbit V2. Slop detection has no V3 key, so this file stays on version 2.
+# https://docs.coderabbit.ai/pr-reviews/slop-detection
+version: 2
+
+reviews:
+  # Chill plus REVIEW.md. Assertive adds nits that clippy already rejects in CI.
+  profile: chill
+  slop_detection:
+    enabled: true
+    # Owners and collaborators are exempt by default. This repo's own
+    # agent-authored pull requests should be classified too.
+    include_all_authors: true
+    label: slop
+  merge_risk_instructions: |
+    Higher risk: catalogue or public REST/MCP changes, vault format, dreaming
+    writes, auth, and new crate dependencies. Lower risk: docs-only edits,
+    plugin wording, and tests that do not change production behavior.
+  tools:
+    clippy:
+      # CI already runs `cargo clippy --workspace --all-targets -- -D warnings`.
+      enabled: false
+  pre_merge_checks:
+    custom_checks:
+      - name: Public surface stays in sync
+        mode: warning
+        uses_linked_issues: false
+        instructions: |
+          Judge this diff only. Do not fail on drift that already existed on the base branch.
+
+          Pass when the diff does not add, remove, or rename a public REST route,
+          MCP tool, CLI flag, config field, or catalogue row, does not change the
+          generated reference docs, and does not touch `site/`.
+
+          Fail when any of these is true:
+          - An axum route or MCP tool in `crates/memory-server` is added, removed,
+            or renamed, and `crates/memory-server/src/catalogue.rs` does not change.
+            Routes and tools come from that catalogue. Schemas come from
+            `memory-core` and `memory-server::api`.
+          - A public REST route, MCP tool, CLI flag, or config field is added,
+            removed, or renamed, and the matching generated reference does not
+            change with it. Generated files are `docs/reference/openapi.json`,
+            `docs/reference/mcp.md`, `docs/reference/cli.md`, and
+            `docs/reference/config.md`, produced by `UPDATE_DOCS=1 cargo test --workspace`.
+          - One of those generated files changes, and the diff changes neither
+            `catalogue.rs`, the CLI definition, the config types, nor a `///` doc
+            comment on those types. That is a hand edit.
+          - Any file under `site/` is added or modified. The site is build output.
+
+          Name the file and the missing counterpart when you fail.
+      - name: Crate boundaries hold
+        mode: warning
+        uses_linked_issues: false
+        instructions: |
+          Judge this diff only. Pass when it does not add a workspace dependency
+          or move a responsibility into the wrong crate.
+
+          Allowed workspace dependency edges:
+          - memory-core: no other Hippo crates
+          - memory-store: memory-core
+          - memory-llm: memory-core
+          - memory-dream: memory-core, memory-store, memory-llm
+          - memory-server: memory-core, memory-store, memory-llm, memory-dream
+          - memory-eval: memory-core, memory-store, memory-llm, memory-dream
+          - memory-cli: any of the above
+
+          Fail when any of these is true:
+          - A Cargo.toml adds a workspace dependency outside that graph.
+          - Axum, tower, or MCP server handling is introduced outside
+            `crates/memory-server`. The CLI may start the server. It may not grow
+            its own router.
+          - An LLM provider HTTP client is introduced outside `crates/memory-llm`.
+            `memory-cli` may use reqwest to call the local Hippo server.
+          - Vault or Cypher access is introduced outside `crates/memory-store`,
+            except through the existing store API.
+          - Dream consolidation writes are introduced outside `crates/memory-dream`.
+          - A plugin under `plugins/` reimplements recall, storage, or dreaming.
+            Plugins call the local daemon over MCP or REST.
+
+          Name the crate and the edge that broke.
