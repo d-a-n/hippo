@@ -1,7 +1,8 @@
 name: Release
 
-# Conventional-commit version bump + GitHub Release.
-# Tags and bump commits are pushed directly to main (no release PRs).
+# Version bump + GitHub Release from commits since the last tag.
+# Conventional commits select major/minor/patch; otherwise patch if any
+# non-ignorable commit exists. Tags and bump commits land on main directly.
 on:
   push:
     branches: [main]
@@ -64,7 +65,14 @@ jobs:
           log = out("git", "log", range_spec, "--pretty=%s")
           subjects = [s for s in log.splitlines() if s.strip()]
 
-          # Ignore pure chore/docs/ci/test unless they are release commits we made.
+          def is_ignorable(subject: str) -> bool:
+              """chore/docs/ci/test/style (and our release commits) do not warrant a bump alone."""
+              lower = subject.lower()
+              if re.match(r"^chore:\s*release\b", lower):
+                  return True
+              return bool(re.match(r"^(chore|docs|ci|test|style)(\(.+\))?:", lower))
+
+          # Conventional commits set the bump; anything else still counts as releasable.
           bump = None  # "major" | "minor" | "patch"
           for s in subjects:
               lower = s.lower()
@@ -83,12 +91,24 @@ jobs:
               # Already at 0.1.0 with changelog — tag current without further bump.
               next_ver = current
           elif bump is None:
-              print("No releasable conventional commits since", last_tag or "start")
-              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-                  f.write("release_created=false\n")
-                  f.write("tag_name=\n")
-              raise SystemExit(0)
-          else:
+              # Non-conventional commits (e.g. plain English subjects) still release as patch,
+              # but skip when the only commits since the last tag are ignorable — otherwise
+              # the `chore: release` push would bump forever.
+              if any(not is_ignorable(s) for s in subjects):
+                  bump = "patch"
+                  print(
+                      "No conventional bump detected since",
+                      last_tag or "start",
+                      "; falling back to patch",
+                  )
+              else:
+                  print("No releasable commits since", last_tag or "start")
+                  with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                      f.write("release_created=false\n")
+                      f.write("tag_name=\n")
+                  raise SystemExit(0)
+
+          if not first_release:
               major, minor, patch = (int(x) for x in current.split("."))
               # Pre-1.0: treat feat as minor, fix as patch (same as release-please bump-minor-pre-major).
               if bump == "major" and major == 0:
