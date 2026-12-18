@@ -1,3 +1,7 @@
+# Hippo configuration.
+# Default location: ~/.hippo/hippo.toml (beside ~/.hippo/vault).
+# Override the file with --config or HIPPO_CONFIG. HIPPO_* env vars override fields.
+
 [vault]
 # Default when unset: ~/.hippo/vault (created by `hippo serve`)
 path = "~/.hippo/vault"
