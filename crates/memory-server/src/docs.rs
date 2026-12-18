@@ -78,7 +78,7 @@ pub fn render_config_md() -> String {
     out.push_str(GENERATED_BANNER);
     out.push_str("# Configuration reference\n\n");
     out.push_str(
-        "Generated from `memory_core::Config`. Copy `hippo.example.toml` from the repository root and override with `HIPPO_*` env vars.\n\n",
+        "Generated from `memory_core::Config`. Hippo reads `~/.hippo/hippo.toml` when that file exists, next to the default vault. Pass `--config` or `HIPPO_CONFIG` to use another file. `HIPPO_*` environment variables override fields. `hippo.example.toml` in the repository is a commented template.\n\n",
     );
     render_object_md(&mut out, &value, 2);
     out

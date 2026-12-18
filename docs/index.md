@@ -20,7 +20,7 @@ Built on [RelateDB](https://relatedb.ai) — one compiled Rust binary, no extern
 
 ## Install
 
-On macOS and Linux, Homebrew creates the vault at `~/.hippo/vault` and runs Hippo in the background. It listens on `127.0.0.1:8765` and starts again at login.
+On macOS and Linux, Homebrew creates the vault at `~/.hippo/vault` and runs Hippo in the background. Optional settings go in `~/.hippo/hippo.toml`. It listens on `127.0.0.1:8765` and starts again at login.
 
 ```bash
 brew tap d-a-n/hippo https://github.com/d-a-n/hippo

@@ -18,7 +18,7 @@ use std::sync::Arc;
     about = "Hippo — long-term agent memory on RelateDB"
 )]
 pub(crate) struct Cli {
-    /// Path to hippo.toml
+    /// Config file (default: ~/.hippo/hippo.toml, beside the vault)
     #[arg(long, global = true, env = "HIPPO_CONFIG")]
     config: Option<PathBuf>,
 
@@ -312,6 +312,15 @@ fn build_state(
 
 fn doctor(config: Option<&std::path::Path>, vault: Option<&std::path::Path>) -> Result<()> {
     let mut ok = true;
+    let config_file = config
+        .map(Path::to_path_buf)
+        .or_else(memory_core::default_config_path);
+    match &config_file {
+        Some(p) if p.is_file() => println!("config file: {}", p.display()),
+        Some(p) if config.is_some() => println!("config file: {} (missing)", p.display()),
+        Some(p) => println!("config file: {} (missing, using defaults)", p.display()),
+        None => println!("config file: (no home directory, using defaults)"),
+    }
     let cfg = match load_config(config, vault) {
         Ok(c) => {
             println!("config: ok");

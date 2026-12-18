@@ -67,14 +67,17 @@ class Hippo < Formula
 
   def caveats
     vault = File.join(Dir.home, ".hippo", "vault")
+    config = File.join(Dir.home, ".hippo", "hippo.toml")
     if self.class.start_background_service
       <<~EOS
         Hippo is running on 127.0.0.1:8765 and will restart at login.
         Vault: #{vault}
+        Config (optional): #{config}
       EOS
     else
       <<~EOS
         Vault: #{vault}
+        Config (optional): #{config}
       EOS
     end
   end
