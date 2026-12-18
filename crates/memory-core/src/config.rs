@@ -116,8 +116,8 @@ pub struct TokenConfig {
     /// Capabilities. `admin` includes the others.
     #[serde(default)]
     pub caps: Vec<crate::access::Capability>,
-    /// Scope globs this token may read. `*` reads every scope.
-    #[serde(default = "default_star")]
+    /// Scope globs this token may read. `*` reads every scope. Empty denies all reads.
+    #[serde(default)]
     pub read_scopes: Vec<String>,
     /// Scope globs this token may write.
     #[serde(default)]
@@ -125,10 +125,6 @@ pub struct TokenConfig {
     /// Highest sensitivity this token may read.
     #[serde(default = "default_restricted")]
     pub max_sensitivity: crate::types::Sensitivity,
-}
-
-fn default_star() -> Vec<String> {
-    vec!["*".into()]
 }
 
 fn default_restricted() -> crate::types::Sensitivity {

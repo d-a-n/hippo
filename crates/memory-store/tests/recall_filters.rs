@@ -26,6 +26,16 @@ fn decision(
     project: Option<&str>,
     valid_from: Option<&str>,
 ) -> MemoryWrite {
+    decision_in_scope(name, body, project, valid_from, None)
+}
+
+fn decision_in_scope(
+    name: &str,
+    body: &str,
+    project: Option<&str>,
+    valid_from: Option<&str>,
+    scope: Option<&str>,
+) -> MemoryWrite {
     MemoryWrite {
         label: NodeLabel::Decision,
         name: name.into(),
@@ -45,7 +55,7 @@ fn decision(
         valid_from: valid_from.map(at),
         expires_at: None,
         embedding: None,
-        scope: None,
+        scope: scope.map(str::to_string),
         expected_revision: None,
         create_only: false,
         append_sections: Default::default(),
@@ -189,4 +199,70 @@ fn as_of_uses_valid_time_and_record_time() {
         Some("2099-01-01T00:00:00Z"),
     );
     assert_eq!(recorded_later, vec!["policy-v2".to_string()]);
+}
+
+#[test]
+fn scoped_recall_overfetches_past_foreign_hits() {
+    let (_dir, vault) = vault();
+    for i in 0..12 {
+        MemoryRepository::write_memory(
+            &vault,
+            &decision_in_scope(
+                &format!("code-kangaroo-{i}"),
+                "kangaroo appears in code notes",
+                None,
+                None,
+                Some("code/acme"),
+            ),
+        )
+        .unwrap();
+    }
+    MemoryRepository::write_memory(
+        &vault,
+        &decision_in_scope(
+            "slack-kangaroo",
+            "kangaroo appears in a slack note",
+            None,
+            None,
+            Some("slack/acme"),
+        ),
+    )
+    .unwrap();
+
+    let response = MemoryRepository::recall(
+        &vault,
+        &RecallQuery {
+            query: "kangaroo".into(),
+            k: 3,
+            project: None,
+            labels: vec![NodeLabel::Decision],
+            as_of: None,
+            as_of_recorded: None,
+            include_superseded: false,
+            answer: false,
+            scopes: vec!["slack/*".into()],
+            sources: vec![],
+            tags: vec![],
+            since: None,
+            until: None,
+            for_audience: vec![],
+            max_sensitivity: None,
+        },
+        None,
+        &RetrievalConfig::default(),
+    )
+    .unwrap();
+    assert!(
+        response.hits.iter().any(|hit| hit.name == "slack-kangaroo"),
+        "scoped hit missing after foreign crowding: {:?}",
+        response.hits
+    );
+    assert!(
+        response
+            .hits
+            .iter()
+            .all(|hit| hit.scope.as_deref() == Some("slack/acme")),
+        "{:?}",
+        response.hits
+    );
 }

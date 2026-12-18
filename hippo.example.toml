@@ -16,6 +16,7 @@ bind = "127.0.0.1:8765"
 # name = "eve"
 # hash = "<sha256 hex from `hippo token create`>"
 # caps = ["read", "ingest", "record"]
+# read_scopes defaults to [] (fail closed). Set "*" or concrete globs explicitly.
 # read_scopes = ["*"]
 # write_scopes = ["slack/*"]
 # max_sensitivity = "private"

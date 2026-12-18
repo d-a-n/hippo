@@ -1671,6 +1671,9 @@ fn payload_cwd(raw: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+const SEGMENT_TEXT_CAP: usize = 8_000;
+const EPISODE_TEXT_CAP: usize = 120_000;
+
 fn transcript_segments(raw: &str) -> (Vec<SegmentInput>, String) {
     let value = serde_json::from_str::<serde_json::Value>(raw).unwrap_or(serde_json::json!({}));
     let path = value
@@ -1681,46 +1684,120 @@ fn transcript_segments(raw: &str) -> (Vec<SegmentInput>, String) {
         return (Vec::new(), String::new());
     };
     let mut segments = Vec::new();
+    let mut total = 0usize;
     for (index, line) in text.lines().enumerate() {
+        if total >= EPISODE_TEXT_CAP {
+            break;
+        }
         let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
         let role = row
-            .get("role")
+            .pointer("/message/role")
+            .or_else(|| row.get("role"))
             .or_else(|| row.get("type"))
             .and_then(|item| item.as_str())
             .unwrap_or("note");
-        let content = row
-            .get("content")
-            .or_else(|| row.get("message"))
-            .or_else(|| row.get("text"))
-            .and_then(|item| item.as_str())
-            .unwrap_or("");
+        let content = transcript_line_text(&row);
         if content.trim().is_empty() {
             continue;
         }
+        let capped = cap_chars(&content, SEGMENT_TEXT_CAP.min(EPISODE_TEXT_CAP - total));
+        total = total.saturating_add(capped.len());
         segments.push(SegmentInput {
             segment_key: format!("{role}-{index}"),
             at: None,
             author: Some(role.to_string()),
-            text: content.to_string(),
+            text: capped,
             op: Default::default(),
             sensitivity: None,
             audience: vec![],
         });
     }
-    if segments.is_empty() && !text.trim().is_empty() {
-        segments.push(SegmentInput {
-            segment_key: "transcript".into(),
-            at: None,
-            author: None,
-            text,
-            op: Default::default(),
-            sensitivity: None,
-            audience: vec![],
-        });
-    }
+    // Never fall back to the raw JSONL — that dumps tool outputs and secrets.
     (segments, "transcript".into())
+}
+
+fn transcript_line_text(row: &serde_json::Value) -> String {
+    if let Some(text) = row
+        .get("text")
+        .and_then(|item| item.as_str())
+        .filter(|s| !s.trim().is_empty())
+    {
+        return text.to_string();
+    }
+    if let Some(text) = row
+        .get("content")
+        .and_then(|item| item.as_str())
+        .filter(|s| !s.trim().is_empty())
+    {
+        return text.to_string();
+    }
+    let message = row.get("message").unwrap_or(row);
+    if let Some(text) = message.get("content").and_then(|item| item.as_str()) {
+        return text.to_string();
+    }
+    let Some(blocks) = message
+        .get("content")
+        .or_else(|| row.get("content"))
+        .and_then(|item| item.as_array())
+    else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    for block in blocks {
+        match block
+            .get("type")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+        {
+            "text" => {
+                if let Some(text) = block.get("text").and_then(|item| item.as_str()) {
+                    if !text.trim().is_empty() {
+                        parts.push(text.to_string());
+                    }
+                }
+            }
+            "tool_use" | "tool_call" => {
+                let name = block
+                    .get("name")
+                    .and_then(|item| item.as_str())
+                    .unwrap_or("tool");
+                parts.push(format!("[tool_use:{name}]"));
+            }
+            "tool_result" => {
+                let text = block
+                    .get("content")
+                    .and_then(|item| {
+                        item.as_str().map(str::to_string).or_else(|| {
+                            item.as_array().map(|chunks| {
+                                chunks
+                                    .iter()
+                                    .filter_map(|chunk| chunk.get("text")?.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("\n")
+                            })
+                        })
+                    })
+                    .unwrap_or_default();
+                let summary = cap_chars(text.trim(), 500);
+                if !summary.is_empty() {
+                    parts.push(format!("[tool_result] {summary}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    parts.join("\n")
+}
+
+fn cap_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
 }
 
 fn coding_scope(cwd: &str) -> Option<String> {
@@ -1958,12 +2035,33 @@ fn hook_token_file() -> Option<String> {
 }
 
 fn uuid_like() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let t = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    format!("{t:x}")
+    // 128 bits from the OS CSPRNG (UUID v4). Do not use wall-clock time.
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+#[cfg(test)]
+mod transcript_tests {
+    use super::transcript_line_text;
+
+    #[test]
+    fn claude_code_message_content_blocks_are_parsed() {
+        let row = serde_json::json!({
+            "type": "assistant",
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": "remember the blue deploy window"},
+                    {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}},
+                    {"type": "tool_result", "content": [{"type": "text", "text": "ok"}]}
+                ]
+            }
+        });
+        let text = transcript_line_text(&row);
+        assert!(text.contains("remember the blue deploy window"), "{text}");
+        assert!(text.contains("[tool_use:Bash]"), "{text}");
+        assert!(text.contains("[tool_result]"), "{text}");
+        assert!(!text.contains("\"command\""), "{text}");
+    }
 }
 
 #[cfg(test)]

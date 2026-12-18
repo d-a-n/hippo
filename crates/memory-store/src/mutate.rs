@@ -1159,6 +1159,15 @@ fn redact_memory(mem: &MemoryWrite, cfg: &RedactionConfig) -> (MemoryWrite, u32)
     for value in mem.append_sections.values_mut() {
         count += redact_owned(value, cfg);
     }
+    for value in mem.properties.values_mut() {
+        if let Some(text) = value.as_str() {
+            let (next, n) = memory_core::redact(text, cfg);
+            count += n;
+            if n > 0 {
+                *value = serde_json::Value::String(next);
+            }
+        }
+    }
     (mem, count)
 }
 

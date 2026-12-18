@@ -221,40 +221,100 @@ impl MemoryRepository {
     ) -> Result<RecallResponse> {
         let t0 = Instant::now();
         let k = q.k.clamp(1, 50);
-        let fetch_k = if q.as_of.is_some() || q.as_of_recorded.is_some() {
+        // Scope / trust / as_of filters run after SEARCH LIMIT, so over-fetch and grow
+        // until we have k visible hits or the window stops expanding.
+        let post_filter = !q.scopes.is_empty()
+            || q.max_sensitivity.is_some()
+            || !q.for_audience.is_empty()
+            || q.as_of.is_some()
+            || q.as_of_recorded.is_some()
+            || !q.sources.is_empty()
+            || !q.tags.is_empty()
+            || q.project.is_some();
+        let mut fetch_k = if post_filter {
             k.saturating_mul(8).clamp(k, 200)
         } else {
             k
         };
-        let predicate = temporal_predicate(q);
-        let labels = if q.labels.is_empty() {
-            vec![
-                NodeLabel::Decision,
-                NodeLabel::Architecture,
-                NodeLabel::Gotcha,
-                NodeLabel::Standard,
-                NodeLabel::Fact,
-            ]
-        } else {
-            q.labels.clone()
+        let project = q.project.as_ref().map(|p| slugify(p));
+        let mut fused;
+        loop {
+            let hits = search_channels(vault, q, query_embedding.as_deref(), fetch_k)?;
+            let raw_count = hits.len();
+            let (fulltext, vector) = hits
+                .into_iter()
+                .partition::<Vec<_>, _>(|h| h.score_details.contains_key("fulltext"));
+            let fulltext = filter_query(fulltext, q, project.as_deref());
+            let vector = filter_query(vector, q, project.as_deref());
+            fused = fuse_streams(fulltext, vector, retrieval, k);
+            if fused.len() >= k || fetch_k >= 200 || raw_count < fetch_k || !post_filter {
+                break;
+            }
+            let next = (fetch_k.saturating_mul(2)).min(200);
+            if next == fetch_k {
+                break;
+            }
+            fetch_k = next;
+        }
+
+        boost_named_people(&mut fused, &q.query);
+        Ok(RecallResponse {
+            hits: fused,
+            answer: None,
+            reason: None,
+            citations: vec![],
+            elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            trust: "untrusted".into(),
+        })
+    }
+}
+
+fn search_channels(
+    vault: &Vault,
+    q: &RecallQuery,
+    query_embedding: Option<&[f32]>,
+    fetch_k: usize,
+) -> Result<Vec<RecallHit>> {
+    let predicate = {
+        let mut pred = temporal_predicate(q);
+        if let Some(max) = q.max_sensitivity {
+            let allowed = sensitivity_at_or_below(max);
+            let list = allowed
+                .iter()
+                .map(|s| format!("'{}'", s.as_str()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            pred = format!("({pred}) AND (n.sensitivity IS NULL OR n.sensitivity IN [{list}])");
+        }
+        pred
+    };
+    let labels = if q.labels.is_empty() {
+        vec![
+            NodeLabel::Decision,
+            NodeLabel::Architecture,
+            NodeLabel::Gotcha,
+            NodeLabel::Standard,
+            NodeLabel::Fact,
+        ]
+    } else {
+        q.labels.clone()
+    };
+
+    let mut hits: Vec<RecallHit> = Vec::new();
+
+    for label in &labels {
+        let index = match label {
+            NodeLabel::Decision => "decision_text",
+            NodeLabel::Architecture => "architecture_text",
+            NodeLabel::Gotcha => "gotcha_text",
+            NodeLabel::Standard => "standard_text",
+            NodeLabel::Fact => "fact_text",
+            NodeLabel::Episode => "episode_text",
+            NodeLabel::Concept => "concept_text",
+            _ => continue,
         };
-
-        let mut hits: Vec<RecallHit> = Vec::new();
-
-        // Full-text path for each label
-        for label in &labels {
-            let index = match label {
-                NodeLabel::Decision => "decision_text",
-                NodeLabel::Architecture => "architecture_text",
-                NodeLabel::Gotcha => "gotcha_text",
-                NodeLabel::Standard => "standard_text",
-                NodeLabel::Fact => "fact_text",
-                NodeLabel::Episode => "episode_text",
-                NodeLabel::Concept => "concept_text",
-                _ => continue,
-            };
-            let cypher = format!(
-                r#"
+        let cypher = format!(
+            r#"
                 MATCH (n:{label})
                 SEARCH n IN (FULLTEXT INDEX {index} FOR $q LIMIT $k) SCORE AS score
                 WHERE {predicate}
@@ -275,43 +335,40 @@ impl MemoryRepository {
                 ORDER BY score DESC
                 LIMIT $k
                 "#
-            );
-            let mut params = BTreeMap::new();
-            params.insert("q".into(), str_val(&q.query));
-            params.insert("k".into(), int_val(fetch_k as i64));
-            bind_temporal(&mut params, q);
-            let mut conn = vault.connect()?;
-            match conn.query_with_params(&cypher, params) {
-                Ok(res) => {
-                    for row in res.rows {
-                        hits.push(hit_from_row(&res.header.columns, &row, "fulltext"));
-                    }
+        );
+        let mut params = BTreeMap::new();
+        params.insert("q".into(), str_val(&q.query));
+        params.insert("k".into(), int_val(fetch_k as i64));
+        bind_temporal(&mut params, q);
+        let mut conn = vault.connect()?;
+        match conn.query_with_params(&cypher, params) {
+            Ok(res) => {
+                for row in res.rows {
+                    hits.push(hit_from_row(&res.header.columns, &row, "fulltext"));
                 }
-                Err(e) => tracing::debug!(error = %e, "fulltext search skipped"),
             }
+            Err(e) => tracing::debug!(error = %e, "fulltext search skipped"),
         }
+    }
 
-        // Vector path when embedding available
-        if let Some(emb) = query_embedding {
-            let dims = vault.embed_dims();
-            let list = Value::List(Arc::new(
-                emb.iter().map(|f| Value::Float(*f as f64)).collect(),
-            ));
-            for label in &labels {
-                let index = match label {
-                    NodeLabel::Decision => "decision_embedding",
-                    NodeLabel::Architecture => "architecture_embedding",
-                    NodeLabel::Gotcha => "gotcha_embedding",
-                    NodeLabel::Standard => "standard_embedding",
-                    NodeLabel::Fact => "fact_embedding",
-                    NodeLabel::Episode => "episode_embedding",
-                    NodeLabel::Concept => "concept_embedding",
-                    _ => continue,
-                };
-                let _ = dims;
-                let mut conn = vault.connect()?;
-                let cypher_alt = format!(
-                    r#"
+    if let Some(emb) = query_embedding {
+        let list = Value::List(Arc::new(
+            emb.iter().map(|f| Value::Float(*f as f64)).collect(),
+        ));
+        for label in &labels {
+            let index = match label {
+                NodeLabel::Decision => "decision_embedding",
+                NodeLabel::Architecture => "architecture_embedding",
+                NodeLabel::Gotcha => "gotcha_embedding",
+                NodeLabel::Standard => "standard_embedding",
+                NodeLabel::Fact => "fact_embedding",
+                NodeLabel::Episode => "episode_embedding",
+                NodeLabel::Concept => "concept_embedding",
+                _ => continue,
+            };
+            let mut conn = vault.connect()?;
+            let cypher_alt = format!(
+                r#"
                     MATCH (n:{label})
                     SEARCH n IN (VECTOR INDEX {index} FOR $v LIMIT $k) SCORE AS score
                     WHERE {predicate}
@@ -332,44 +389,39 @@ impl MemoryRepository {
                     ORDER BY score DESC
                     LIMIT $k
                     "#
-                );
-                let mut params2 = BTreeMap::new();
-                params2.insert("v".into(), list.clone());
-                params2.insert("k".into(), int_val(fetch_k as i64));
-                bind_temporal(&mut params2, q);
-                match conn.query_with_params(&cypher_alt, params2) {
-                    Ok(res) => {
-                        for row in res.rows {
-                            hits.push(hit_from_row(&res.header.columns, &row, "vector"));
-                        }
+            );
+            let mut params2 = BTreeMap::new();
+            params2.insert("v".into(), list.clone());
+            params2.insert("k".into(), int_val(fetch_k as i64));
+            bind_temporal(&mut params2, q);
+            match conn.query_with_params(&cypher_alt, params2) {
+                Ok(res) => {
+                    for row in res.rows {
+                        hits.push(hit_from_row(&res.header.columns, &row, "vector"));
                     }
-                    Err(e) => {
-                        tracing::debug!(error = %e, "vector search skipped");
-                    }
+                }
+                Err(e) => {
+                    tracing::debug!(error = %e, "vector search skipped");
                 }
             }
         }
-
-        let project = q.project.as_ref().map(|p| slugify(p));
-        let (fulltext, vector) = hits
-            .into_iter()
-            .partition::<Vec<_>, _>(|h| h.score_details.contains_key("fulltext"));
-        let fulltext = filter_query(fulltext, q, project.as_deref());
-        let vector = filter_query(vector, q, project.as_deref());
-        let fused = fuse_streams(fulltext, vector, retrieval, k);
-
-        let mut fused = fused;
-        boost_named_people(&mut fused, &q.query);
-        Ok(RecallResponse {
-            hits: fused,
-            answer: None,
-            reason: None,
-            citations: vec![],
-            elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
-            trust: "untrusted".into(),
-        })
     }
+    Ok(hits)
+}
 
+fn sensitivity_at_or_below(max: Sensitivity) -> Vec<Sensitivity> {
+    [
+        Sensitivity::Public,
+        Sensitivity::Internal,
+        Sensitivity::Private,
+        Sensitivity::Restricted,
+    ]
+    .into_iter()
+    .filter(|s| *s <= max)
+    .collect()
+}
+
+impl MemoryRepository {
     pub fn timeline(vault: &Vault, q: &TimelineQuery) -> Result<Vec<TimelineItem>> {
         let until = q.until.unwrap_or_else(Utc::now);
         let mut conn = vault.connect()?;
@@ -668,6 +720,7 @@ impl MemoryRepository {
                  RETURN head(labels(n)) AS label, n.name AS storageName, coalesce(n.slug, n.name) AS name, \
                         n.scope AS scope, n.revision AS revision, n.title AS title, n.body AS body, \
                         n.status AS status, n.tags AS tags, n.source AS source, n.grounds AS grounds, \
+                        n.sensitivity AS sensitivity, n.audience AS audience, \
                         n.recordedAt AS recordedAt \
                  LIMIT 5",
                 params,
@@ -914,6 +967,16 @@ fn filter_project(mut hits: Vec<RecallHit>, project: Option<&str>) -> Vec<Recall
     hits
 }
 
+fn fusion_key(hit: &RecallHit) -> String {
+    if !hit.id.is_empty() {
+        return hit.id.clone();
+    }
+    match hit.scope.as_deref() {
+        Some(scope) if !scope.is_empty() => public_id(scope, &hit.label, &hit.name, None),
+        _ => format!("{}:{}", hit.label, hit.name),
+    }
+}
+
 /// Weighted reciprocal-rank fusion. Each channel is ranked by its own score
 /// (full-text across labels by BM25, vector by cosine) before the ranks are combined.
 fn fuse_streams(
@@ -924,18 +987,19 @@ fn fuse_streams(
 ) -> Vec<RecallHit> {
     let fulltext = ranked(fulltext);
     let vector = ranked(vector);
-    let mut fused: BTreeMap<(String, String), RecallHit> = BTreeMap::new();
+    let mut fused: BTreeMap<String, RecallHit> = BTreeMap::new();
 
     for (idx, mut hit) in fulltext.into_iter().enumerate() {
         let rank = idx + 1;
         hit.score_details.insert("fts_rank".into(), rank as f64);
         hit.score = retrieval.fulltext_weight / (retrieval.rrf_constant + rank as f64);
-        fused.insert((hit.label.clone(), hit.name.clone()), hit);
+        let key = fusion_key(&hit);
+        fused.insert(key, hit);
     }
     for (idx, hit) in vector.into_iter().enumerate() {
         let rank = idx + 1;
         let contrib = retrieval.vector_weight / (retrieval.rrf_constant + rank as f64);
-        let key = (hit.label.clone(), hit.name.clone());
+        let key = fusion_key(&hit);
         if let Some(existing) = fused.get_mut(&key) {
             existing.score += contrib;
             existing
@@ -983,9 +1047,9 @@ fn fuse_streams(
 }
 
 fn ranked(hits: Vec<RecallHit>) -> Vec<RecallHit> {
-    let mut best: BTreeMap<(String, String), RecallHit> = BTreeMap::new();
+    let mut best: BTreeMap<String, RecallHit> = BTreeMap::new();
     for hit in hits {
-        let key = (hit.label.clone(), hit.name.clone());
+        let key = fusion_key(&hit);
         match best.get(&key) {
             Some(prev) if prev.score >= hit.score => {}
             _ => {
@@ -998,6 +1062,7 @@ fn ranked(hits: Vec<RecallHit>) -> Vec<RecallHit> {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.id.cmp(&b.id))
             .then_with(|| a.label.cmp(&b.label))
             .then_with(|| a.name.cmp(&b.name))
     });
@@ -1175,5 +1240,18 @@ mod fuse_tests {
         let kept = filter_project(vec![scoped, unscoped], Some("hippo"));
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].name, "scoped");
+    }
+
+    #[test]
+    fn fusion_keeps_same_slug_in_two_scopes() {
+        let retrieval = RetrievalConfig::default();
+        let mut a = hit("Decision", "deploy-window", 2.0, "fulltext", false);
+        a.scope = Some("slack/acme".into());
+        a.id = "hippo://slack/acme/decision/deploy-window".into();
+        let mut b = hit("Decision", "deploy-window", 1.5, "fulltext", false);
+        b.scope = Some("code/acme".into());
+        b.id = "hippo://code/acme/decision/deploy-window".into();
+        let fused = fuse_streams(vec![a, b], vec![], &retrieval, 5);
+        assert_eq!(fused.len(), 2, "{fused:?}");
     }
 }

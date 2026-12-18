@@ -11,7 +11,12 @@ struct Rule {
 
 static BUILTIN: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     let raw = [
-        ("slack_token", r"xox[abceprs]-[A-Za-z0-9-]{10,}"),
+        // Slack bot/user/app tokens and the browser-session `xoxd-` cookie value.
+        ("slack_token", r"xox[a-z]-[A-Za-z0-9-]{10,}"),
+        (
+            "slack_cookie",
+            r"(?i)(?:^|[;\s])d=xox[a-z]-[A-Za-z0-9-]{10,}",
+        ),
         ("github_token", r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
         ("aws_access_key", r"\bAKIA[0-9A-Z]{16}\b"),
         ("openai_key", r"\bsk-[A-Za-z0-9]{20,}\b"),
@@ -145,5 +150,14 @@ mod tests {
         let (again, n) = redact(&out, &cfg);
         assert_eq!(n, 0);
         assert_eq!(again, out);
+    }
+
+    #[test]
+    fn slack_browser_session_cookie_is_redacted() {
+        let cfg = RedactionConfig::default();
+        let (out, n) = redact("Cookie: d=xoxd-1234567890abcdef; path=/", &cfg);
+        assert!(n >= 1, "{out}");
+        assert!(!out.contains("xoxd-1234567890abcdef"), "{out}");
+        assert!(out.contains("redacted"), "{out}");
     }
 }
