@@ -40,3 +40,9 @@ Copy `hippo.example.toml` to `hippo.toml`, or set env vars (`HIPPO_*`). LLM and 
 ## Commands
 
 `init` · `serve` · `mcp-bridge` · `hook` · `dream` · `sync` · `install-agent` · `status` · `doctor` · `eval`
+
+## CI / release / Dependabot
+
+- PRs and pushes to `main` run fmt, clippy, tests, offline eval, and a release build (no publish).
+- Pushes to `main` also run release-please (conventional commits). When a release is cut, multi-arch `hippo` binaries are attached to the GitHub Release.
+- Dependabot updates Cargo and GitHub Actions weekly with a **7-day cooldown** so newly published versions are not auto-adopted until they've aged (security updates are not delayed).
